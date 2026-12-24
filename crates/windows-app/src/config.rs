@@ -1,0 +1,224 @@
+//! Application configuration with zero-dependency INI persistence.
+
+use std::fs;
+use std::path::PathBuf;
+use vietkey_core::{Config, InputMethod, ToneStyle};
+
+use crate::app_detect::extract_exe_basename;
+
+/// Hotkey combination used to toggle between Vietnamese (`V`) and English (`E`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToggleHotkey {
+    #[default]
+    CtrlShift,
+    AltZ,
+}
+
+impl ToggleHotkey {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ToggleHotkey::CtrlShift => "ctrl_shift",
+            ToggleHotkey::AltZ => "alt_z",
+        }
+    }
+
+    pub fn from_ini(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "alt_z" | "altz" | "alt+z" => ToggleHotkey::AltZ,
+            _ => ToggleHotkey::CtrlShift,
+        }
+    }
+}
+
+/// Persistent runtime configuration for `windows-app`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppConfig {
+    pub core: Config,
+    /// Enable EVKey-style U+200B workaround for Chromium/Firefox/Excel autocomplete.
+    pub fix_browser_autosuggest: bool,
+    /// Global shortcut for toggling V/E.
+    pub toggle_hotkey: ToggleHotkey,
+    /// Lowercase `.exe` basenames where Vietnamese processing is bypassed.
+    pub excluded_apps: Vec<String>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            core: Config::default(),
+            fix_browser_autosuggest: true,
+            toggle_hotkey: ToggleHotkey::CtrlShift,
+            excluded_apps: vec![
+                "valorant.exe".to_string(),
+                "valorant-win64-shipping.exe".to_string(),
+                "cs2.exe".to_string(),
+                "windowsterminal.exe".to_string(),
+            ],
+        }
+    }
+}
+
+impl AppConfig {
+    /// Serializes this configuration into a clean UTF-8 INI string.
+    pub fn to_ini_string(&self) -> String {
+        let input_method = match self.core.input_method {
+            InputMethod::Telex => "telex",
+            InputMethod::Vni => "vni",
+        };
+        let tone_style = match self.core.tone_style {
+            ToneStyle::New => "new",
+            ToneStyle::Old => "old",
+        };
+        let excluded = self.excluded_apps.join(",");
+
+        format!(
+            "# VietKey-RS configuration\n\
+             enabled={}\n\
+             input_method={}\n\
+             tone_style={}\n\
+             spell_check={}\n\
+             auto_restore_english={}\n\
+             free_tone={}\n\
+             telex_w_as_u_horn={}\n\
+             fix_browser_autosuggest={}\n\
+             toggle_hotkey={}\n\
+             excluded_apps={}\n",
+            self.core.enabled,
+            input_method,
+            tone_style,
+            self.core.spell_check,
+            self.core.auto_restore_english,
+            self.core.free_tone,
+            self.core.telex_w_as_u_horn,
+            self.fix_browser_autosuggest,
+            self.toggle_hotkey.as_str(),
+            excluded,
+        )
+    }
+
+    /// Parses an INI string into [`AppConfig`], preserving defaults for missing or invalid keys.
+    pub fn from_ini_str(content: &str) -> Self {
+        let mut cfg = Self::default();
+        for raw_line in content.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
+                continue;
+            }
+            let Some((raw_key, raw_val)) = line.split_once('=') else {
+                continue;
+            };
+            let key = raw_key.trim().to_ascii_lowercase();
+            let val = raw_val.trim();
+
+            match key.as_str() {
+                "enabled" => cfg.core.enabled = parse_bool(val, cfg.core.enabled),
+                "input_method" => {
+                    cfg.core.input_method = match val.to_ascii_lowercase().as_str() {
+                        "vni" => InputMethod::Vni,
+                        _ => InputMethod::Telex,
+                    };
+                }
+                "tone_style" => {
+                    cfg.core.tone_style = match val.to_ascii_lowercase().as_str() {
+                        "old" => ToneStyle::Old,
+                        _ => ToneStyle::New,
+                    };
+                }
+                "spell_check" => cfg.core.spell_check = parse_bool(val, cfg.core.spell_check),
+                "auto_restore_english" => {
+                    cfg.core.auto_restore_english = parse_bool(val, cfg.core.auto_restore_english);
+                }
+                "free_tone" => cfg.core.free_tone = parse_bool(val, cfg.core.free_tone),
+                "telex_w_as_u_horn" => {
+                    cfg.core.telex_w_as_u_horn = parse_bool(val, cfg.core.telex_w_as_u_horn);
+                }
+                "fix_browser_autosuggest" => {
+                    cfg.fix_browser_autosuggest = parse_bool(val, cfg.fix_browser_autosuggest);
+                }
+                "toggle_hotkey" => cfg.toggle_hotkey = ToggleHotkey::from_ini(val),
+                "excluded_apps" => {
+                    cfg.excluded_apps = val
+                        .split(',')
+                        .map(extract_exe_basename)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+                _ => {}
+            }
+        }
+        cfg
+    }
+
+    /// Returns `true` if `exe_name` (basename or full path) matches the exclude list (case-insensitive).
+    pub fn is_app_excluded(&self, exe_name: &str) -> bool {
+        let needle = extract_exe_basename(exe_name);
+        if needle.is_empty() {
+            return false;
+        }
+        self.excluded_apps
+            .iter()
+            .any(|item| extract_exe_basename(item) == needle)
+    }
+
+    /// Toggles `exe_name` in the exclude list.
+    /// Returns `true` if the app is now excluded, `false` if it was removed (or empty).
+    pub fn toggle_excluded_app(&mut self, exe_name: &str) -> bool {
+        let needle = extract_exe_basename(exe_name);
+        if needle.is_empty() {
+            return false;
+        }
+        if let Some(pos) = self
+            .excluded_apps
+            .iter()
+            .position(|item| extract_exe_basename(item) == needle)
+        {
+            self.excluded_apps.remove(pos);
+            false
+        } else {
+            self.excluded_apps.push(needle);
+            true
+        }
+    }
+
+    /// Returns the configuration file path (`%APPDATA%\VietKey-RS\config.ini` on Windows).
+    pub fn config_path() -> PathBuf {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return PathBuf::from(appdata).join("VietKey-RS").join("config.ini");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".config")
+                .join("vietkey-rs")
+                .join("config.ini");
+        }
+        std::env::temp_dir().join("vietkey-rs-config.ini")
+    }
+
+    /// Loads config from disk, falling back to [`AppConfig::default`] on any error.
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        match fs::read_to_string(path) {
+            Ok(content) => Self::from_ini_str(&content),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Persists config to disk. Returns `false` if writing failed (never panics).
+    pub fn save(&self) -> bool {
+        let path = Self::config_path();
+        if let Some(parent) = path.parent()
+            && fs::create_dir_all(parent).is_err()
+        {
+            return false;
+        }
+        fs::write(path, self.to_ini_string()).is_ok()
+    }
+}
+
+fn parse_bool(value: &str, fallback: bool) -> bool {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => true,
+        "false" | "0" | "no" | "off" => false,
+        _ => fallback,
+    }
+}

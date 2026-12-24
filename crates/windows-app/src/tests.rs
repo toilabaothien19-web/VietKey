@@ -1,0 +1,342 @@
+use vietkey_core::{InputMethod, ToneStyle};
+
+use crate::app_detect::{ActiveAppInfo, AppCache, extract_exe_basename};
+use crate::config::{AppConfig, ToggleHotkey};
+use crate::evkey_fixes::{SendStrategy, detect_send_strategy};
+use crate::hook::{HotkeyTracker, is_commit_vk, is_reset_vk, vk_to_char};
+use crate::sender::{KeyEvent, ZERO_WIDTH_SPACE, build_input_plan};
+use crate::tray::{ICON_SIZE, render_badge_icon_bgra};
+use crate::win32::{
+    VK_BACK, VK_DELETE, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT,
+    VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB,
+    to_wide_null, write_wide_fixed,
+};
+
+#[test]
+fn config_ini_round_trip_preserves_all_fields() {
+    let mut cfg = AppConfig::default();
+    cfg.core.enabled = false;
+    cfg.core.input_method = InputMethod::Vni;
+    cfg.core.tone_style = ToneStyle::Old;
+    cfg.core.spell_check = false;
+    cfg.core.auto_restore_english = false;
+    cfg.core.free_tone = false;
+    cfg.core.telex_w_as_u_horn = false;
+    cfg.fix_browser_autosuggest = false;
+    cfg.toggle_hotkey = ToggleHotkey::AltZ;
+    cfg.excluded_apps = vec!["code.exe".to_string(), "game.exe".to_string()];
+
+    let ini = cfg.to_ini_string();
+    let parsed = AppConfig::from_ini_str(&ini);
+    assert_eq!(parsed, cfg);
+}
+
+#[test]
+fn config_ini_ignores_comments_and_keeps_defaults_for_missing_keys() {
+    let parsed = AppConfig::from_ini_str(
+        "# comment line\n\
+         ; semicolon comment\n\
+         [section]\n\
+         invalid_line_without_eq\n\
+         tone_style = old\n",
+    );
+    assert_eq!(parsed.core.tone_style, ToneStyle::Old);
+    assert_eq!(parsed.core.input_method, InputMethod::Telex);
+    assert!(parsed.core.enabled);
+    assert!(parsed.fix_browser_autosuggest);
+}
+
+#[test]
+fn config_exclude_list_is_case_insensitive_and_toggleable() {
+    let mut cfg = AppConfig::default();
+    assert!(cfg.is_app_excluded("VALORANT.EXE"));
+    assert!(cfg.is_app_excluded(r"C:\Games\Valorant\VALORANT.exe"));
+    assert!(!cfg.is_app_excluded("notepad.exe"));
+
+    assert!(cfg.toggle_excluded_app(r"C:\Program Files\App\Code.EXE"));
+    assert!(cfg.is_app_excluded("code.exe"));
+    assert!(!cfg.toggle_excluded_app("CODE.exe"));
+    assert!(!cfg.is_app_excluded("code.exe"));
+    assert!(!cfg.toggle_excluded_app("   "));
+}
+
+#[test]
+fn app_detect_extract_exe_basename_handles_windows_and_posix_paths() {
+    assert_eq!(
+        extract_exe_basename(r"C:\Program Files\Google\Chrome\Application\Chrome.exe"),
+        "chrome.exe"
+    );
+    assert_eq!(extract_exe_basename("/usr/bin/Firefox"), "firefox");
+    assert_eq!(extract_exe_basename("  MsEdge.EXE  "), "msedge.exe");
+    assert_eq!(extract_exe_basename(""), "");
+}
+
+#[test]
+fn app_cache_only_requeries_when_hwnd_changes() {
+    let mut cfg = AppConfig::default();
+    let mut cache = AppCache::new();
+    let mut calls = 0usize;
+
+    let (changed, info, excluded) = cache.update_with(101, &cfg, || {
+        calls += 1;
+        ActiveAppInfo {
+            exe_name: "chrome.exe".to_string(),
+            window_class: "Chrome_WidgetWin_1".to_string(),
+        }
+    });
+    assert!(changed);
+    assert_eq!(info.exe_name, "chrome.exe");
+    assert!(!excluded);
+    assert_eq!(calls, 1);
+
+    // Same HWND must hit cache without re-invoking closure.
+    let (changed, _, excluded) = cache.update_with(101, &cfg, || {
+        calls += 1;
+        ActiveAppInfo::default()
+    });
+    assert!(!changed);
+    assert!(!excluded);
+    assert_eq!(calls, 1);
+
+    // Refreshing excluded list updates cached status without changing HWND.
+    cfg.toggle_excluded_app("chrome.exe");
+    cache.refresh_excluded(&cfg);
+    let (changed, _, excluded) = cache.update_with(101, &cfg, || {
+        calls += 1;
+        ActiveAppInfo::default()
+    });
+    assert!(!changed);
+    assert!(excluded);
+    assert_eq!(calls, 1);
+
+    // Different HWND triggers a fresh query.
+    let (changed, info, excluded) = cache.update_with(202, &cfg, || {
+        calls += 1;
+        ActiveAppInfo {
+            exe_name: "notepad.exe".to_string(),
+            window_class: "Notepad".to_string(),
+        }
+    });
+    assert!(changed);
+    assert_eq!(info.exe_name, "notepad.exe");
+    assert!(!excluded);
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn evkey_fixes_detects_browsers_excel_and_keeps_terminals_standard() {
+    for (exe, cls) in [
+        ("chrome.exe", "Chrome_WidgetWin_1"),
+        ("MSEDGE.EXE", "Chrome_WidgetWin_1"),
+        ("brave.exe", "Other"),
+        ("firefox.exe", "MozillaWindowClass"),
+        ("excel.exe", "XLMAIN"),
+        ("custom-browser.exe", "Chrome_WidgetWin_1"),
+    ] {
+        assert_eq!(
+            detect_send_strategy(exe, cls, true),
+            SendStrategy::AutoSuggestFix,
+            "expected AutoSuggestFix for ({exe}, {cls})"
+        );
+        assert_eq!(
+            detect_send_strategy(exe, cls, false),
+            SendStrategy::Standard,
+            "expected Standard when fix disabled for ({exe}, {cls})"
+        );
+    }
+
+    for (exe, cls) in [
+        ("windowsterminal.exe", "CASCADIA_HOSTING_WINDOW_CLASS"),
+        ("cmd.exe", "ConsoleWindowClass"),
+        ("pwsh.exe", "ConsoleWindowClass"),
+        ("powershell.exe", "ConsoleWindowClass"),
+        ("notepad.exe", "Notepad"),
+        ("code.exe", "OtherWindowClass"),
+    ] {
+        assert_eq!(
+            detect_send_strategy(exe, cls, true),
+            SendStrategy::Standard,
+            "expected Standard for ({exe}, {cls})"
+        );
+    }
+}
+
+#[test]
+fn sender_build_input_plan_standard_vs_autosuggest_fix() {
+    // Standard strategy: 2 backspaces (4 events) + "ệt" (4 events) = 8 events.
+    let std_plan = build_input_plan(2, "ệt", SendStrategy::Standard);
+    assert_eq!(std_plan.len(), 8);
+    assert_eq!(
+        std_plan[0],
+        KeyEvent::VirtualKey {
+            vk: VK_BACK as u16,
+            key_up: false
+        }
+    );
+    assert_eq!(
+        std_plan[3],
+        KeyEvent::VirtualKey {
+            vk: VK_BACK as u16,
+            key_up: true
+        }
+    );
+    assert_eq!(
+        std_plan[4],
+        KeyEvent::Unicode {
+            utf16: 'ệ' as u16,
+            key_up: false
+        }
+    );
+
+    // AutoSuggestFix with backspaces > 0: U+200B (2) + 3 backspaces (6) + "à" (2) = 10 events.
+    let fix_plan = build_input_plan(2, "à", SendStrategy::AutoSuggestFix);
+    assert_eq!(fix_plan.len(), 10);
+    assert_eq!(
+        fix_plan[0],
+        KeyEvent::Unicode {
+            utf16: ZERO_WIDTH_SPACE,
+            key_up: false
+        }
+    );
+    assert_eq!(
+        fix_plan[1],
+        KeyEvent::Unicode {
+            utf16: ZERO_WIDTH_SPACE,
+            key_up: true
+        }
+    );
+    let back_downs = fix_plan
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                KeyEvent::VirtualKey {
+                    vk,
+                    key_up: false
+                } if *vk == VK_BACK as u16
+            )
+        })
+        .count();
+    assert_eq!(back_downs, 3);
+
+    // AutoSuggestFix with backspaces == 0 skips U+200B.
+    let zero_bs = build_input_plan(0, "ư", SendStrategy::AutoSuggestFix);
+    assert_eq!(zero_bs.len(), 2);
+    assert_eq!(
+        zero_bs[0],
+        KeyEvent::Unicode {
+            utf16: 'ư' as u16,
+            key_up: false
+        }
+    );
+}
+
+#[test]
+fn sender_handles_utf16_surrogate_pairs_safely() {
+    let plan = build_input_plan(0, "😀", SendStrategy::Standard);
+    // Emoji encodes to 2 UTF-16 code units -> 4 key events (down/up each).
+    assert_eq!(plan.len(), 4);
+}
+
+#[test]
+fn hook_vk_to_char_handles_case_digits_and_punctuation() {
+    assert_eq!(vk_to_char(b'A' as u32, false, false), Some('a'));
+    assert_eq!(vk_to_char(b'A' as u32, true, false), Some('A'));
+    assert_eq!(vk_to_char(b'A' as u32, false, true), Some('A'));
+    assert_eq!(vk_to_char(b'A' as u32, true, true), Some('a'));
+
+    assert_eq!(vk_to_char(b'1' as u32, false, false), Some('1'));
+    assert_eq!(vk_to_char(b'1' as u32, true, false), Some('!'));
+    assert_eq!(vk_to_char(b'0' as u32, true, false), Some(')'));
+
+    assert_eq!(vk_to_char(VK_SPACE, false, false), Some(' '));
+    assert_eq!(vk_to_char(VK_OEM_COMMA, false, false), Some(','));
+    assert_eq!(vk_to_char(VK_OEM_PERIOD, true, false), Some('>'));
+    assert_eq!(vk_to_char(VK_OEM_MINUS, true, false), Some('_'));
+    assert_eq!(vk_to_char(VK_LEFT, false, false), None);
+
+    assert!(is_reset_vk(VK_LEFT));
+    assert!(is_reset_vk(VK_RIGHT));
+    assert!(is_reset_vk(VK_HOME));
+    assert!(is_reset_vk(VK_DELETE));
+    assert!(is_reset_vk(VK_ESCAPE));
+    assert!(!is_reset_vk(VK_BACK));
+
+    assert!(is_commit_vk(VK_RETURN));
+    assert!(is_commit_vk(VK_TAB));
+    assert!(!is_commit_vk(VK_SPACE));
+}
+
+#[test]
+fn hotkey_tracker_ctrl_shift_clean_release_only() {
+    let mut tracker = HotkeyTracker::new();
+
+    // Clean Ctrl+Shift press & release -> toggles on release, does not suppress.
+    assert!(!tracker.on_key(VK_LCONTROL, true, ToggleHotkey::CtrlShift).toggled);
+    assert!(!tracker.on_key(VK_LSHIFT, true, ToggleHotkey::CtrlShift).toggled);
+    let d = tracker.on_key(VK_LSHIFT, false, ToggleHotkey::CtrlShift);
+    assert!(d.toggled);
+    assert!(!d.suppress);
+    assert!(!tracker.on_key(VK_LCONTROL, false, ToggleHotkey::CtrlShift).toggled);
+
+    // Ctrl+Shift+C must NOT toggle V/E!
+    assert!(!tracker.on_key(VK_LCONTROL, true, ToggleHotkey::CtrlShift).toggled);
+    assert!(!tracker.on_key(VK_LSHIFT, true, ToggleHotkey::CtrlShift).toggled);
+    assert!(!tracker.on_key(b'C' as u32, true, ToggleHotkey::CtrlShift).toggled);
+    assert!(!tracker.on_key(b'C' as u32, false, ToggleHotkey::CtrlShift).toggled);
+    assert!(!tracker.on_key(VK_LSHIFT, false, ToggleHotkey::CtrlShift).toggled);
+    assert!(!tracker.on_key(VK_LCONTROL, false, ToggleHotkey::CtrlShift).toggled);
+
+    // Next clean Ctrl+Shift after cancelling works normally.
+    assert!(!tracker.on_key(VK_LCONTROL, true, ToggleHotkey::CtrlShift).toggled);
+    assert!(!tracker.on_key(VK_LSHIFT, true, ToggleHotkey::CtrlShift).toggled);
+    assert!(tracker.on_key(VK_LCONTROL, false, ToggleHotkey::CtrlShift).toggled);
+    assert!(!tracker.on_key(VK_LSHIFT, false, ToggleHotkey::CtrlShift).toggled);
+}
+
+#[test]
+fn hotkey_tracker_alt_z_suppresses_and_ignores_ctrl_alt_z() {
+    let mut tracker = HotkeyTracker::new();
+
+    assert!(!tracker.on_key(VK_LMENU, true, ToggleHotkey::AltZ).toggled);
+    let d = tracker.on_key(b'Z' as u32, true, ToggleHotkey::AltZ);
+    assert!(d.toggled);
+    assert!(d.suppress);
+    assert!(!tracker.on_key(b'Z' as u32, false, ToggleHotkey::AltZ).toggled);
+
+    // Ctrl+Alt+Z must NOT trigger Alt+Z toggle.
+    assert!(!tracker.on_key(VK_LCONTROL, true, ToggleHotkey::AltZ).toggled);
+    assert!(!tracker.on_key(b'Z' as u32, true, ToggleHotkey::AltZ).toggled);
+    assert!(!tracker.on_key(VK_LCONTROL, false, ToggleHotkey::AltZ).toggled);
+    assert!(!tracker.on_key(VK_LMENU, false, ToggleHotkey::AltZ).toggled);
+}
+
+#[test]
+fn tray_icon_renderer_produces_distinct_v_and_e_badges() {
+    let v_icon = render_badge_icon_bgra('V');
+    let e_icon = render_badge_icon_bgra('E');
+    assert_eq!(v_icon.len(), ICON_SIZE * ICON_SIZE * 4);
+    assert_eq!(e_icon.len(), ICON_SIZE * ICON_SIZE * 4);
+    assert_ne!(v_icon, e_icon);
+
+    // Check center-top background pixel at (4, 16) is opaque red for V and opaque blue for E.
+    let idx = (16 * ICON_SIZE + 4) * 4;
+    assert_eq!(v_icon[idx + 3], 255);
+    assert!(v_icon[idx + 2] > v_icon[idx], "V badge should be reddish");
+    assert_eq!(e_icon[idx + 3], 255);
+    assert!(e_icon[idx] > e_icon[idx + 2], "E badge should be bluish");
+}
+
+#[test]
+fn win32_utf16_helpers_null_terminate_and_truncate_safely() {
+    assert_eq!(to_wide_null("Vi"), vec!['V' as u16, 'i' as u16, 0]);
+    let mut small = [0u16; 4];
+    write_wide_fixed(&mut small, "VietKey-RS");
+    assert_eq!(small, ['V' as u16, 'i' as u16, 'e' as u16, 0]);
+}
+
+#[test]
+fn config_path_ends_with_config_ini() {
+    let path = AppConfig::config_path();
+    assert!(path.to_string_lossy().ends_with("config.ini"));
+}
