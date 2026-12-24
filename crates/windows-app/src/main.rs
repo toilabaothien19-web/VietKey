@@ -3,8 +3,11 @@
 
 mod app_detect;
 mod autostart;
+mod clipboard;
 mod config;
+mod conflict;
 mod evkey_fixes;
+mod float_badge;
 mod hook;
 mod sender;
 mod settings_ui;
@@ -55,6 +58,18 @@ fn main() {
         }
     };
 
+    // Warn gently if another Vietnamese IME is already running (avoid dual-hook conflicts).
+    let conflicts = conflict::detect_conflicting_imes();
+    if !conflicts.is_empty() {
+        let msg = format!(
+            "Phát hiện bộ gõ khác đang chạy ({}). Hãy tắt bớt để tránh xung đột phím.",
+            conflicts.join(", ")
+        );
+        tray::os::show_balloon(tray_hwnd, "VietKey-RS - Cảnh báo xung đột", &msg, true);
+    }
+
+    let _ = float_badge::os::create_float_badge();
+
     let Ok(keyboard_hook) = hook::install_hook() else {
         tray::os::destroy_tray(tray_hwnd);
         // SAFETY: Close single-instance mutex on early exit.
@@ -65,7 +80,7 @@ fn main() {
     };
 
     let mut msg = MSG::default();
-    // SAFETY: Standard Win32 message loop for the hidden tray window, settings UI, and hook.
+    // SAFETY: Standard Win32 message loop for tray, settings UI, float badge, and hook.
     unsafe {
         while GetMessageW(&mut msg, 0, 0, 0) > 0 {
             let _ = TranslateMessage(&msg);
@@ -90,17 +105,18 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    use vietkey_core::{ImeEngine, MacroTable};
+    use vietkey_core::{ImeEngine, MacroTable, convert_raw_to_vietnamese, InputMethod, ToneStyle};
 
     let cfg = config::AppConfig::default();
     let macros = MacroTable::from_str_content("vn=Việt Nam\nko=không\n");
     let mut engine = ImeEngine::new(cfg.core);
     let sample = engine.process_str_and_commit("Vieetj Nam ");
     let expanded = macros.expand("KO").unwrap_or_default();
+    let recovered = convert_raw_to_vietnamese("tooi ddi hocj", InputMethod::Telex, ToneStyle::New);
     let strategy = evkey_fixes::detect_send_strategy("chrome.exe", "Chrome_WidgetWin_1", true);
     let icon = tray::render_badge_icon_bgra('V');
     println!(
-        "VietKey-RS windows-app (Phase 3 ready for Windows build) - core: {sample} | macro(KO): {expanded} | strategy: {strategy:?} | icon bytes: {}",
+        "VietKey-RS windows-app (Phase 3.5 ready for Windows build) - core: {sample} | macro(KO): {expanded} | recover: {recovered} | strategy: {strategy:?} | icon bytes: {}",
         icon.len()
     );
 }

@@ -402,3 +402,91 @@ fn settings_scale_dpi_behaves_correctly() {
     assert_eq!(crate::settings_ui::scale_dpi(100, 192), 200);
     assert_eq!(crate::settings_ui::scale_dpi(100, 0), 100);
 }
+
+#[test]
+fn config_phase_3_5_fields_and_smart_switch_map_round_trip() {
+    let mut cfg = AppConfig::default();
+    cfg.core.input_method = InputMethod::TelexVni;
+    cfg.core.quick_consonants = true;
+    cfg.smart_switch = true;
+    cfg.game_friendly_telex = false;
+    cfg.esc_restore_raw = false;
+    cfg.float_badge = crate::config::FloatBadgeMode::AlwaysOn;
+    cfg.remember_mode("Chrome.EXE", true);
+    cfg.remember_mode("Code.exe", false);
+
+    assert_eq!(cfg.remembered_mode("chrome.exe"), Some(true));
+    assert_eq!(cfg.remembered_mode(r"C:\Apps\CODE.EXE"), Some(false));
+    assert_eq!(cfg.remembered_mode("notepad.exe"), None);
+
+    let parsed = AppConfig::from_ini_str(&cfg.to_ini_string());
+    assert_eq!(parsed, cfg);
+}
+
+#[test]
+fn game_friendly_tracker_detects_key_repeat_only_while_held() {
+    let mut tracker = crate::hook::GameFriendlyTracker::new();
+    let w = b'W' as u32;
+    let a = b'A' as u32;
+
+    // Initial key down is NOT a repeat.
+    assert!(!tracker.on_key(w, true));
+    // Repeated key down without key up IS a repeat.
+    assert!(tracker.on_key(w, true));
+    assert!(tracker.on_key(w, true));
+    // Different key pressed meanwhile is NOT a repeat.
+    assert!(!tracker.on_key(a, true));
+    // Releasing W resets its held flag.
+    assert!(!tracker.on_key(w, false));
+    assert!(!tracker.on_key(w, true));
+}
+
+#[test]
+fn clipboard_transform_text_covers_all_actions() {
+    use crate::clipboard::{ClipboardAction, transform_text};
+    assert_eq!(
+        transform_text("đặng việt", ClipboardAction::Uppercase, InputMethod::Telex, ToneStyle::New),
+        "ĐẶNG VIỆT"
+    );
+    assert_eq!(
+        transform_text("ĐẶNG VIỆT", ClipboardAction::Lowercase, InputMethod::Telex, ToneStyle::New),
+        "đặng việt"
+    );
+    assert_eq!(
+        transform_text("chào bạn. khỏe không?", ClipboardAction::SentenceCase, InputMethod::Telex, ToneStyle::New),
+        "Chào bạn. Khỏe không?"
+    );
+    assert_eq!(
+        transform_text("Tiếng Việt", ClipboardAction::RemoveDiacritics, InputMethod::Telex, ToneStyle::New),
+        "Tieng Viet"
+    );
+    assert_eq!(
+        transform_text("tooi ddi hocj", ClipboardAction::RecoverVietnamese, InputMethod::Telex, ToneStyle::New),
+        "tôi đi học"
+    );
+}
+
+#[test]
+fn conflict_detector_matches_case_insensitively_and_deduplicates() {
+    let running = vec![
+        "explorer.exe".to_string(),
+        "UniKeyNT.exe".to_string(),
+        "unikeynt.exe".to_string(),
+        "EVKey64.EXE".to_string(),
+        "chrome.exe".to_string(),
+    ];
+    assert_eq!(
+        crate::conflict::find_conflicting_imes(&running),
+        vec!["evkey64.exe".to_string(), "unikeynt.exe".to_string()]
+    );
+}
+
+#[test]
+fn float_badge_fullscreen_detection_allows_small_tolerance() {
+    use crate::float_badge::is_rect_fullscreen;
+    assert!(is_rect_fullscreen(0, 0, 1920, 1080, 1920, 1080));
+    assert!(is_rect_fullscreen(1, 0, 1919, 1080, 1920, 1080));
+    assert!(!is_rect_fullscreen(100, 100, 1280, 800, 1920, 1080));
+    assert!(!is_rect_fullscreen(0, 0, 1920, 1040, 1920, 1080));
+    assert!(!is_rect_fullscreen(0, 0, 0, 0, 0, 0));
+}

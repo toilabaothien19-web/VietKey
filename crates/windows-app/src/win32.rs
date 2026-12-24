@@ -160,6 +160,45 @@ pub const REG_SZ: u32 = 1;
 pub const ERROR_SUCCESS: i32 = 0;
 pub const ERROR_FILE_NOT_FOUND: i32 = 2;
 
+// Phase 3.5: Hotkeys, Clipboard, Process Snapshot, Balloon Tips, Float Badge
+pub const VK_F9: u32 = 0x78;
+pub const VK_C: u32 = 0x43;
+pub const VK_V: u32 = 0x56;
+pub const LLKHF_UP: u32 = 0x0080;
+
+pub const CF_UNICODETEXT: u32 = 13;
+pub const GMEM_MOVEABLE: u32 = 0x0002;
+
+pub const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+pub const INVALID_HANDLE_VALUE: isize = -1;
+
+pub const NIF_INFO: u32 = 0x0000_0010;
+pub const NIIF_INFO: u32 = 0x0000_0001;
+pub const NIIF_WARNING: u32 = 0x0000_0002;
+
+pub const WS_POPUP: u32 = 0x8000_0000;
+pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
+pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+pub const WS_EX_LAYERED: u32 = 0x0008_0000;
+pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+pub const LWA_ALPHA: u32 = 0x0000_0002;
+pub const SW_SHOWNOACTIVATE: i32 = 4;
+pub const HWND_TOPMOST: isize = -1;
+pub const SWP_NOSIZE: u32 = 0x0001;
+pub const SWP_NOMOVE: u32 = 0x0002;
+pub const SWP_NOACTIVATE: u32 = 0x0010;
+pub const SWP_SHOWWINDOW: u32 = 0x0040;
+
+pub const WM_PAINT: u32 = 0x000F;
+pub const WM_TIMER: u32 = 0x0113;
+pub const DT_CENTER: u32 = 0x0001;
+pub const DT_VCENTER: u32 = 0x0004;
+pub const DT_SINGLELINE: u32 = 0x0020;
+pub const TRANSPARENT_BK: i32 = 1;
+pub const PS_SOLID: i32 = 0;
+pub const MF_POPUP: u32 = 0x0000_0010;
+
 // -----------------------------------------------------------------------------
 // UTF-16 Helpers (shared across OSes)
 // -----------------------------------------------------------------------------
@@ -449,6 +488,49 @@ pub mod os {
         pub hbm_color: HBITMAP,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct PROCESSENTRY32W {
+        pub dw_size: DWORD,
+        pub cnt_usage: DWORD,
+        pub th32_process_id: DWORD,
+        pub th32_default_heap_id: usize,
+        pub th32_module_id: DWORD,
+        pub cnt_threads: DWORD,
+        pub th32_parent_process_id: DWORD,
+        pub pc_pri_class_base: i32,
+        pub dw_flags: DWORD,
+        pub sz_exe_file: [u16; 260],
+    }
+
+    impl Default for PROCESSENTRY32W {
+        fn default() -> Self {
+            Self {
+                dw_size: core::mem::size_of::<Self>() as DWORD,
+                cnt_usage: 0,
+                th32_process_id: 0,
+                th32_default_heap_id: 0,
+                th32_module_id: 0,
+                cnt_threads: 0,
+                th32_parent_process_id: 0,
+                pc_pri_class_base: 0,
+                dw_flags: 0,
+                sz_exe_file: [0u16; 260],
+            }
+        }
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct PAINTSTRUCT {
+        pub hdc: HDC,
+        pub f_erase: BOOL,
+        pub rc_paint: RECT,
+        pub f_restore: BOOL,
+        pub f_inc_update: BOOL,
+        pub rgb_reserved: [u8; 32],
+    }
+
     // Compile-time ABI layout verification for Windows x64.
     #[cfg(target_pointer_width = "64")]
     const _: () = {
@@ -462,6 +544,8 @@ pub mod os {
         assert!(core::mem::size_of::<NOTIFYICONDATAW>() == 976);
         assert!(core::mem::size_of::<BITMAPINFOHEADER>() == 40);
         assert!(core::mem::size_of::<ICONINFO>() == 32);
+        assert!(core::mem::size_of::<PROCESSENTRY32W>() == 568);
+        assert!(core::mem::size_of::<PAINTSTRUCT>() == 72);
     };
 
     #[link(name = "user32")]
@@ -480,6 +564,7 @@ pub mod os {
         pub fn GetForegroundWindow() -> HWND;
         pub fn GetWindowThreadProcessId(h_wnd: HWND, lpdw_process_id: *mut DWORD) -> DWORD;
         pub fn GetClassNameW(h_wnd: HWND, lp_class_name: *mut u16, n_max_count: i32) -> i32;
+        pub fn GetWindowRect(h_wnd: HWND, lp_rect: *mut RECT) -> BOOL;
 
         pub fn RegisterClassExW(lpwcx: *const WNDCLASSEXW) -> u16;
         pub fn CreateWindowExW(
@@ -540,6 +625,47 @@ pub mod os {
         pub fn GetSystemMetrics(n_index: i32) -> i32;
         pub fn GetDpiForWindow(h_wnd: HWND) -> UINT;
         pub fn EnableWindow(h_wnd: HWND, b_enable: BOOL) -> BOOL;
+
+        // Clipboard
+        pub fn OpenClipboard(h_wnd_new_owner: HWND) -> BOOL;
+        pub fn CloseClipboard() -> BOOL;
+        pub fn EmptyClipboard() -> BOOL;
+        pub fn GetClipboardData(u_format: UINT) -> HANDLE;
+        pub fn SetClipboardData(u_format: UINT, h_mem: HANDLE) -> HANDLE;
+
+        // Overlay / Painting / Timers
+        pub fn SetLayeredWindowAttributes(
+            hwnd: HWND,
+            cr_key: DWORD,
+            b_alpha: u8,
+            dw_flags: DWORD,
+        ) -> BOOL;
+        pub fn SetWindowPos(
+            h_wnd: HWND,
+            h_wnd_insert_after: HWND,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: UINT,
+        ) -> BOOL;
+        pub fn InvalidateRect(h_wnd: HWND, lp_rect: *const RECT, b_erase: BOOL) -> BOOL;
+        pub fn BeginPaint(h_wnd: HWND, lp_paint: *mut PAINTSTRUCT) -> HDC;
+        pub fn EndPaint(h_wnd: HWND, lp_paint: *const PAINTSTRUCT) -> BOOL;
+        pub fn DrawTextW(
+            hdc: HDC,
+            lpch_text: *const u16,
+            cch_text: i32,
+            lprc: *mut RECT,
+            format: UINT,
+        ) -> i32;
+        pub fn SetTimer(
+            h_wnd: HWND,
+            n_id_event: usize,
+            u_elapse: UINT,
+            lp_timer_func: *const c_void,
+        ) -> usize;
+        pub fn KillTimer(h_wnd: HWND, u_id_event: usize) -> BOOL;
     }
 
     #[link(name = "kernel32")]
@@ -568,6 +694,14 @@ pub mod os {
             lp_name: *const u16,
         ) -> HANDLE;
         pub fn GetLastError() -> DWORD;
+        pub fn Sleep(dw_milliseconds: DWORD);
+        pub fn GlobalAlloc(u_flags: UINT, dw_bytes: usize) -> HANDLE;
+        pub fn GlobalLock(h_mem: HANDLE) -> *mut c_void;
+        pub fn GlobalUnlock(h_mem: HANDLE) -> BOOL;
+        pub fn GlobalFree(h_mem: HANDLE) -> HANDLE;
+        pub fn CreateToolhelp32Snapshot(dw_flags: DWORD, th32_process_id: DWORD) -> HANDLE;
+        pub fn Process32FirstW(h_snapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
+        pub fn Process32NextW(h_snapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
     }
 
     #[link(name = "shell32")]
@@ -618,6 +752,20 @@ pub mod os {
         ) -> HFONT;
         pub fn GetStockObject(i: i32) -> isize;
         pub fn DeleteObject(ho: isize) -> BOOL;
+        pub fn CreateSolidBrush(color: DWORD) -> HBRUSH;
+        pub fn CreatePen(i_style: i32, c_width: i32, color: DWORD) -> isize;
+        pub fn SelectObject(hdc: HDC, h: isize) -> isize;
+        pub fn RoundRect(
+            hdc: HDC,
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+            width: i32,
+            height: i32,
+        ) -> BOOL;
+        pub fn SetBkMode(hdc: HDC, mode: i32) -> i32;
+        pub fn SetTextColor(hdc: HDC, color: DWORD) -> DWORD;
     }
 
     #[link(name = "advapi32")]

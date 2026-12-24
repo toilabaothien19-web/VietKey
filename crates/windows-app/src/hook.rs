@@ -15,12 +15,50 @@ use crate::win32::{
     VK_SPACE, VK_TAB, VK_UP,
 };
 
+/// Tracks held keys to detect OS key-repeat (e.g. holding `W/A/S/D` in games).
+#[derive(Debug, Clone, Copy)]
+pub struct GameFriendlyTracker {
+    held: [bool; 256],
+}
+
+impl Default for GameFriendlyTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GameFriendlyTracker {
+    pub const fn new() -> Self {
+        Self { held: [false; 256] }
+    }
+
+    /// Processes a raw key event. Returns `true` if this `is_down` event is a repeated
+    /// key-hold (should bypass Vietnamese transforms and reset the word buffer).
+    pub fn on_key(&mut self, vk: u32, is_down: bool) -> bool {
+        let idx = vk as usize;
+        if idx >= 256 {
+            return false;
+        }
+        if is_down {
+            if self.held[idx] {
+                return true;
+            }
+            self.held[idx] = true;
+            false
+        } else {
+            self.held[idx] = false;
+            false
+        }
+    }
+}
+
 /// Shared runtime state synchronized between the keyboard hook, tray menu, and Settings UI.
 pub struct SharedState {
     pub engine: ImeEngine,
     pub config: AppConfig,
     pub macros: MacroTable,
     pub english_macro_buf: String,
+    pub game_tracker: GameFriendlyTracker,
     pub app_cache: AppCache,
     pub hotkey: HotkeyTracker,
     pub last_non_excluded_app: String,
@@ -35,6 +73,7 @@ impl SharedState {
             config,
             macros,
             english_macro_buf: String::with_capacity(MAX_WORD_LEN),
+            game_tracker: GameFriendlyTracker::new(),
             app_cache: AppCache::new(),
             hotkey: HotkeyTracker::new(),
             last_non_excluded_app: String::new(),
@@ -339,12 +378,35 @@ unsafe extern "system" fn low_level_keyboard_proc(
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     };
 
-    // 1. Toggle hotkey processing runs even when IME is currently in English mode.
+    // 1. Toggle hotkey & quick-recover shortcut (`Ctrl+Shift+F9`) run even in English mode.
+    let key_down = |vk: u32| -> bool {
+        // SAFETY: `GetAsyncKeyState` is safe to read inside `WH_KEYBOARD_LL`.
+        unsafe { (GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0 }
+    };
+
     let toggle_hotkey = state.config.toggle_hotkey;
     let decision = state.hotkey.on_key(kb.vk_code, is_down, toggle_hotkey);
+
+    // Quick recover selected text (`Ctrl+Shift+F9`) on background thread (never blocks hook).
+    if is_down && kb.vk_code == crate::win32::VK_F9 && key_down(VK_CONTROL) && key_down(VK_SHIFT) {
+        let method = state.config.core.input_method;
+        let tone_style = state.config.core.tone_style;
+        state.engine.reset();
+        state.english_macro_buf.clear();
+        crate::clipboard::os::spawn_quick_recover_selection(method, tone_style);
+        return 1;
+    }
+
+    // Track repeated key holds for Game-Friendly Telex.
+    let is_key_repeat = state.game_tracker.on_key(kb.vk_code, is_down);
+
     if decision.toggled {
         state.config.core.enabled = !state.config.core.enabled;
         let core_cfg = state.config.core;
+        if state.config.smart_switch && !state.last_non_excluded_app.is_empty() {
+            let app = state.last_non_excluded_app.clone();
+            state.config.remember_mode(&app, core_cfg.enabled);
+        }
         state.engine.set_config(core_cfg);
         state.english_macro_buf.clear();
         if state.tray_hwnd != 0 {
@@ -361,13 +423,6 @@ unsafe extern "system" fn low_level_keyboard_proc(
     }
 
     if !is_down {
-        return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
-    }
-
-    let vn_enabled = state.config.core.enabled;
-    let macro_in_en = state.config.macro_enabled && state.config.macro_in_english;
-    if !vn_enabled && !macro_in_en {
-        state.english_macro_buf.clear();
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     }
 
@@ -390,7 +445,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     }
 
-    // 3. Foreground window detection & Exclude Apps check (cached by HWND).
+    // 3. Foreground window detection, Exclude Apps & Smart Switch (cached by HWND).
     let (hwnd, fresh_info) = query_foreground_window();
     let SharedState {
         engine,
@@ -399,6 +454,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         english_macro_buf,
         app_cache,
         last_non_excluded_app,
+        tray_hwnd,
         ..
     } = &mut *state;
     let (hwnd_changed, app_info, is_excluded) =
@@ -414,7 +470,27 @@ unsafe extern "system" fn low_level_keyboard_proc(
         english_macro_buf.clear();
         if !app_info.exe_name.is_empty() && !is_excluded {
             *last_non_excluded_app = app_info.exe_name.clone();
+            if config.smart_switch
+                && let Some(remembered) = config.remembered_mode(&app_info.exe_name)
+                && remembered != config.core.enabled
+            {
+                config.core.enabled = remembered;
+                engine.set_config(config.core);
+                if *tray_hwnd != 0 {
+                    // SAFETY: Async notification to update tray icon & float badge.
+                    unsafe {
+                        let _ = PostMessageW(*tray_hwnd as crate::win32::os::HWND, WM_APP_UPDATE_TRAY, 0, 0);
+                    }
+                }
+            }
         }
+    }
+
+    let vn_enabled = config.core.enabled;
+    let macro_in_en = config.macro_enabled && config.macro_in_english;
+    if !vn_enabled && !macro_in_en {
+        english_macro_buf.clear();
+        return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     }
 
     if is_excluded {
@@ -423,11 +499,14 @@ unsafe extern "system" fn low_level_keyboard_proc(
     }
 
     // 4. Bypass shortcuts when Ctrl, Alt, or Win is held.
-    let key_down = |vk: u32| -> bool {
-        // SAFETY: `GetAsyncKeyState` is safe to read inside `WH_KEYBOARD_LL`.
-        unsafe { (GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0 }
-    };
     if key_down(VK_CONTROL) || key_down(VK_MENU) || key_down(VK_LWIN) || key_down(VK_RWIN) {
+        engine.reset();
+        english_macro_buf.clear();
+        return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
+    }
+
+    // 5. Game-Friendly Telex: bypass repeated held letter keys (e.g. WASD movement).
+    if config.game_friendly_telex && is_key_repeat && kb.vk_code != VK_BACK {
         engine.reset();
         english_macro_buf.clear();
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
@@ -449,7 +528,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         }
     };
 
-    // 5. English-mode macro-only path.
+    // 6. English-mode macro-only path.
     if !config.core.enabled {
         if is_reset_vk(kb.vk_code) {
             english_macro_buf.clear();
@@ -490,7 +569,18 @@ unsafe extern "system" fn low_level_keyboard_proc(
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     }
 
-    // 6. Vietnamese mode: Navigation, commit, macro expansion, and backspace handling.
+    // 7. Vietnamese mode: Esc raw restore, navigation, commit, macro expansion, and backspace.
+    if kb.vk_code == crate::win32::VK_ESCAPE
+        && config.esc_restore_raw
+        && engine.has_active_modified_word()
+    {
+        if let KeyAction::Replace { backspaces, text } = engine.restore_raw() {
+            let _ = send_replacement(backspaces, text.as_str(), strategy);
+            return 1;
+        }
+        return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
+    }
+
     if is_reset_vk(kb.vk_code) {
         engine.reset();
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };

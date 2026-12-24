@@ -7,6 +7,7 @@
 
 pub const IDC_RADIO_TELEX: usize = 2001;
 pub const IDC_RADIO_VNI: usize = 2002;
+pub const IDC_RADIO_TELEX_VNI: usize = 2007;
 pub const IDC_RADIO_TONE_NEW: usize = 2003;
 pub const IDC_RADIO_TONE_OLD: usize = 2004;
 pub const IDC_RADIO_KEY_CTRL_SHIFT: usize = 2005;
@@ -18,6 +19,11 @@ pub const IDC_CHK_AUTOSUGGEST_FIX: usize = 2012;
 pub const IDC_CHK_AUTOSTART: usize = 2013;
 pub const IDC_CHK_MACRO_ENABLED: usize = 2014;
 pub const IDC_CHK_MACRO_ENGLISH: usize = 2015;
+pub const IDC_CHK_QUICK_CONSONANTS: usize = 2016;
+pub const IDC_CHK_SMART_SWITCH: usize = 2017;
+pub const IDC_CHK_GAME_FRIENDLY: usize = 2018;
+pub const IDC_CHK_ESC_RESTORE: usize = 2019;
+pub const IDC_CHK_FLOAT_BADGE: usize = 2024;
 
 pub const IDC_BTN_OPEN_MACROS: usize = 2020;
 pub const IDC_BTN_OPEN_CONFIG: usize = 2021;
@@ -52,7 +58,7 @@ pub mod os {
     use super::*;
     use crate::app_detect::extract_exe_basename;
     use crate::autostart;
-    use crate::config::{AppConfig, ToggleHotkey};
+    use crate::config::{AppConfig, FloatBadgeMode, ToggleHotkey};
     use crate::hook::global_state;
     use crate::tray::WM_APP_UPDATE_TRAY;
     use crate::win32::os::*;
@@ -60,7 +66,7 @@ pub mod os {
 
     const SETTINGS_CLASS_NAME: &str = "VietKeyRSSettingsWindow";
     const WIN_W: i32 = 480;
-    const WIN_H: i32 = 595;
+    const WIN_H: i32 = 720;
 
     static SETTINGS_HWND: AtomicIsize = AtomicIsize::new(0);
     static SETTINGS_HANDLES: OnceLock<Mutex<Controls>> = OnceLock::new();
@@ -70,6 +76,7 @@ pub mod os {
         font: HFONT,
         radio_telex: HWND,
         radio_vni: HWND,
+        radio_telex_vni: HWND,
         radio_tone_new: HWND,
         radio_tone_old: HWND,
         radio_key_ctrl_shift: HWND,
@@ -77,7 +84,12 @@ pub mod os {
         chk_spellcheck: HWND,
         chk_english_restore: HWND,
         chk_autosuggest_fix: HWND,
+        chk_quick_consonants: HWND,
+        chk_esc_restore: HWND,
         chk_autostart: HWND,
+        chk_smart_switch: HWND,
+        chk_game_friendly: HWND,
+        chk_float_badge: HWND,
         chk_macro_enabled: HWND,
         chk_macro_english: HWND,
         lbl_macro_count: HWND,
@@ -262,27 +274,31 @@ pub mod os {
 
         // Group 1: Cơ bản
         let _ = create_child(
-            hwnd, hinst, font, "BUTTON", "Cơ bản", 0, BS_GROUPBOX, 16, 12, 432, 200, 0, dpi,
+            hwnd, hinst, font, "BUTTON", "Cơ bản", 0, BS_GROUPBOX, 16, 12, 432, 248, 0, dpi,
         );
         let _ = create_child(
-            hwnd, hinst, font, "STATIC", "Kiểu gõ:", 0, 0, 30, 38, 95, 20, 0, dpi,
+            hwnd, hinst, font, "STATIC", "Kiểu gõ:", 0, 0, 30, 38, 78, 20, 0, dpi,
         );
         c.radio_telex = create_child(
             hwnd, hinst, font, "BUTTON", "Telex", 0, BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,
-            135, 36, 95, 22, IDC_RADIO_TELEX, dpi,
+            115, 36, 75, 22, IDC_RADIO_TELEX, dpi,
         );
         c.radio_vni = create_child(
             hwnd, hinst, font, "BUTTON", "VNI", 0, BS_AUTORADIOBUTTON,
-            245, 36, 95, 22, IDC_RADIO_VNI, dpi,
+            200, 36, 65, 22, IDC_RADIO_VNI, dpi,
+        );
+        c.radio_telex_vni = create_child(
+            hwnd, hinst, font, "BUTTON", "Telex + VNI", 0, BS_AUTORADIOBUTTON,
+            275, 36, 115, 22, IDC_RADIO_TELEX_VNI, dpi,
         );
 
         let _ = create_child(
-            hwnd, hinst, font, "STATIC", "Đặt dấu:", 0, 0, 30, 66, 95, 20, 0, dpi,
+            hwnd, hinst, font, "STATIC", "Đặt dấu:", 0, 0, 30, 66, 78, 20, 0, dpi,
         );
         c.radio_tone_new = create_child(
             hwnd, hinst, font, "BUTTON", "Mới (hoà, tuý)", 0,
             BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,
-            135, 64, 125, 22, IDC_RADIO_TONE_NEW, dpi,
+            115, 64, 125, 22, IDC_RADIO_TONE_NEW, dpi,
         );
         c.radio_tone_old = create_child(
             hwnd, hinst, font, "BUTTON", "Cũ (hòa, túy)", 0, BS_AUTORADIOBUTTON,
@@ -290,12 +306,12 @@ pub mod os {
         );
 
         let _ = create_child(
-            hwnd, hinst, font, "STATIC", "Phím V/E:", 0, 0, 30, 94, 95, 20, 0, dpi,
+            hwnd, hinst, font, "STATIC", "Phím V/E:", 0, 0, 30, 94, 78, 20, 0, dpi,
         );
         c.radio_key_ctrl_shift = create_child(
             hwnd, hinst, font, "BUTTON", "Ctrl + Shift", 0,
             BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,
-            135, 92, 110, 22, IDC_RADIO_KEY_CTRL_SHIFT, dpi,
+            115, 92, 110, 22, IDC_RADIO_KEY_CTRL_SHIFT, dpi,
         );
         c.radio_key_alt_z = create_child(
             hwnd, hinst, font, "BUTTON", "Alt + Z", 0, BS_AUTORADIOBUTTON,
@@ -314,75 +330,95 @@ pub mod os {
             hwnd, hinst, font, "BUTTON", "Sửa lỗi thanh địa chỉ trình duyệt / Excel (EVKey fix)", 0,
             BS_AUTOCHECKBOX | WS_TABSTOP, 30, 176, 400, 22, IDC_CHK_AUTOSUGGEST_FIX, dpi,
         );
+        c.chk_quick_consonants = create_child(
+            hwnd, hinst, font, "BUTTON", "Gõ tắt phụ âm (f→ph, j→gi, w→qu, g→ng, h→nh, k→ch)", 0,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 202, 410, 22, IDC_CHK_QUICK_CONSONANTS, dpi,
+        );
+        c.chk_esc_restore = create_child(
+            hwnd, hinst, font, "BUTTON", "Nhấn Esc hoàn nguyên từ đang gõ về ASCII gốc", 0,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 228, 400, 22, IDC_CHK_ESC_RESTORE, dpi,
+        );
 
         // Group 2: Hệ thống & Gõ tắt
         let _ = create_child(
-            hwnd, hinst, font, "BUTTON", "Hệ thống && Gõ tắt (Macro)", 0, BS_GROUPBOX,
-            16, 222, 432, 138, 0, dpi,
+            hwnd, hinst, font, "BUTTON", "Hệ thống, Nâng cao && Gõ tắt (Macro)", 0, BS_GROUPBOX,
+            16, 270, 432, 214, 0, dpi,
         );
         c.chk_autostart = create_child(
             hwnd, hinst, font, "BUTTON", "Khởi động cùng Windows (HKCU\\...\\Run)", 0,
-            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 246, 380, 22, IDC_CHK_AUTOSTART, dpi,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 294, 380, 22, IDC_CHK_AUTOSTART, dpi,
+        );
+        c.chk_smart_switch = create_child(
+            hwnd, hinst, font, "BUTTON", "Smart Switch (tự nhớ V/E theo từng ứng dụng)", 0,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 320, 395, 22, IDC_CHK_SMART_SWITCH, dpi,
+        );
+        c.chk_game_friendly = create_child(
+            hwnd, hinst, font, "BUTTON", "Game-Friendly Telex (bỏ qua phím lặp khi giữ W/A/S/D)", 0,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 346, 405, 22, IDC_CHK_GAME_FRIENDLY, dpi,
+        );
+        c.chk_float_badge = create_child(
+            hwnd, hinst, font, "BUTTON", "Float Badge (icon V/E nổi ở góc màn hình khi Fullscreen)", 0,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 372, 405, 22, IDC_CHK_FLOAT_BADGE, dpi,
         );
         c.chk_macro_enabled = create_child(
             hwnd, hinst, font, "BUTTON", "Bật gõ tắt (Macro từ macros.txt)", 0,
-            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 272, 260, 22, IDC_CHK_MACRO_ENABLED, dpi,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 398, 260, 22, IDC_CHK_MACRO_ENABLED, dpi,
         );
         c.lbl_macro_count = create_child(
-            hwnd, hinst, font, "STATIC", "", 0, 0, 305, 274, 130, 20, IDC_LBL_MACRO_COUNT, dpi,
+            hwnd, hinst, font, "STATIC", "", 0, 0, 305, 400, 130, 20, IDC_LBL_MACRO_COUNT, dpi,
         );
         c.chk_macro_english = create_child(
             hwnd, hinst, font, "BUTTON", "Cho phép gõ tắt cả khi ở chế độ Tiếng Anh (E)", 0,
-            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 298, 395, 22, IDC_CHK_MACRO_ENGLISH, dpi,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 424, 395, 22, IDC_CHK_MACRO_ENGLISH, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Mở macros.txt", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            30, 324, 125, 26, IDC_BTN_OPEN_MACROS, dpi,
+            30, 450, 125, 26, IDC_BTN_OPEN_MACROS, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Mở config.ini", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            165, 324, 125, 26, IDC_BTN_OPEN_CONFIG, dpi,
+            165, 450, 125, 26, IDC_BTN_OPEN_CONFIG, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Tải lại gõ tắt", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            300, 324, 130, 26, IDC_BTN_RELOAD_MACROS, dpi,
+            300, 450, 130, 26, IDC_BTN_RELOAD_MACROS, dpi,
         );
 
         // Group 3: Danh sách loại trừ ứng dụng
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Danh sách loại trừ ứng dụng (.exe)", 0, BS_GROUPBOX,
-            16, 370, 432, 132, 0, dpi,
+            16, 494, 432, 132, 0, dpi,
         );
         c.list_exclude = create_child(
             hwnd, hinst, font, "LISTBOX", "", WS_EX_CLIENTEDGE,
             LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_BORDER | WS_VSCROLL | WS_TABSTOP,
-            30, 394, 295, 68, IDC_LIST_EXCLUDE, dpi,
+            30, 518, 295, 68, IDC_LIST_EXCLUDE, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Xóa mục chọn", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            335, 394, 98, 28, IDC_BTN_DEL_EXCLUDE, dpi,
+            335, 518, 98, 28, IDC_BTN_DEL_EXCLUDE, dpi,
         );
         c.edit_exclude = create_child(
             hwnd, hinst, font, "EDIT", "", WS_EX_CLIENTEDGE,
             ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-            30, 468, 295, 24, IDC_EDIT_EXCLUDE, dpi,
+            30, 592, 295, 24, IDC_EDIT_EXCLUDE, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Thêm .exe", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            335, 467, 98, 26, IDC_BTN_ADD_EXCLUDE, dpi,
+            335, 591, 98, 26, IDC_BTN_ADD_EXCLUDE, dpi,
         );
 
         // Bottom bar
         c.lbl_status = create_child(
-            hwnd, hinst, font, "STATIC", "", 0, 0, 16, 520, 235, 22, IDC_LBL_STATUS, dpi,
+            hwnd, hinst, font, "STATIC", "", 0, 0, 16, 644, 235, 22, IDC_LBL_STATUS, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Lưu / Áp dụng", 0, BS_DEFPUSHBUTTON | WS_TABSTOP,
-            258, 514, 110, 30, IDC_BTN_SAVE, dpi,
+            258, 638, 110, 30, IDC_BTN_SAVE, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Đóng", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            376, 514, 72, 30, IDC_BTN_CLOSE, dpi,
+            376, 638, 72, 30, IDC_BTN_CLOSE, dpi,
         );
 
         if let Some(m) = SETTINGS_HANDLES.get() {
@@ -459,6 +495,10 @@ pub mod os {
 
         set_check(c.radio_telex, cfg.core.input_method == InputMethod::Telex);
         set_check(c.radio_vni, cfg.core.input_method == InputMethod::Vni);
+        set_check(
+            c.radio_telex_vni,
+            cfg.core.input_method == InputMethod::TelexVni,
+        );
         set_check(c.radio_tone_new, cfg.core.tone_style == ToneStyle::New);
         set_check(c.radio_tone_old, cfg.core.tone_style == ToneStyle::Old);
         set_check(
@@ -470,7 +510,12 @@ pub mod os {
         set_check(c.chk_spellcheck, cfg.core.spell_check);
         set_check(c.chk_english_restore, cfg.core.auto_restore_english);
         set_check(c.chk_autosuggest_fix, cfg.fix_browser_autosuggest);
+        set_check(c.chk_quick_consonants, cfg.core.quick_consonants);
+        set_check(c.chk_esc_restore, cfg.esc_restore_raw);
         set_check(c.chk_autostart, autostart::is_autostart_enabled());
+        set_check(c.chk_smart_switch, cfg.smart_switch);
+        set_check(c.chk_game_friendly, cfg.game_friendly_telex);
+        set_check(c.chk_float_badge, cfg.float_badge != FloatBadgeMode::Off);
         set_check(c.chk_macro_enabled, cfg.macro_enabled);
         set_check(c.chk_macro_english, cfg.macro_in_english);
         set_text(c.lbl_macro_count, &format!("({macro_count} mục)"));
@@ -542,7 +587,9 @@ pub mod os {
         if let Some(state_m) = global_state()
             && let Ok(mut s) = state_m.lock()
         {
-            s.config.core.input_method = if is_checked(c.radio_vni) {
+            s.config.core.input_method = if is_checked(c.radio_telex_vni) {
+                InputMethod::TelexVni
+            } else if is_checked(c.radio_vni) {
                 InputMethod::Vni
             } else {
                 InputMethod::Telex
@@ -559,7 +606,16 @@ pub mod os {
             };
             s.config.core.spell_check = is_checked(c.chk_spellcheck);
             s.config.core.auto_restore_english = is_checked(c.chk_english_restore);
+            s.config.core.quick_consonants = is_checked(c.chk_quick_consonants);
             s.config.fix_browser_autosuggest = is_checked(c.chk_autosuggest_fix);
+            s.config.esc_restore_raw = is_checked(c.chk_esc_restore);
+            s.config.smart_switch = is_checked(c.chk_smart_switch);
+            s.config.game_friendly_telex = is_checked(c.chk_game_friendly);
+            s.config.float_badge = if is_checked(c.chk_float_badge) {
+                FloatBadgeMode::FullscreenOnly
+            } else {
+                FloatBadgeMode::Off
+            };
             s.config.macro_enabled = is_checked(c.chk_macro_enabled);
             s.config.macro_in_english = is_checked(c.chk_macro_english);
             s.config.excluded_apps = excluded;
@@ -580,6 +636,7 @@ pub mod os {
                 let _ = PostMessageW(tray_hwnd as HWND, WM_APP_UPDATE_TRAY, 0, 0);
             }
         }
+        crate::float_badge::os::refresh_float_badge();
 
         set_text(c.lbl_macro_count, &format!("({macro_count} mục)"));
         if saved_ok && reg_res.is_ok() {

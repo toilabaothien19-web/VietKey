@@ -1,5 +1,6 @@
 //! Application configuration with zero-dependency INI persistence.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use vietkey_core::{Config, InputMethod, ToneStyle};
@@ -30,6 +31,33 @@ impl ToggleHotkey {
     }
 }
 
+/// Float badge visibility mode for fullscreen / always-on indicator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FloatBadgeMode {
+    #[default]
+    Off,
+    FullscreenOnly,
+    AlwaysOn,
+}
+
+impl FloatBadgeMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            FloatBadgeMode::Off => "off",
+            FloatBadgeMode::FullscreenOnly => "fullscreen",
+            FloatBadgeMode::AlwaysOn => "always",
+        }
+    }
+
+    pub fn from_ini(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "fullscreen" | "fullscreen_only" | "true" | "1" => FloatBadgeMode::FullscreenOnly,
+            "always" | "always_on" => FloatBadgeMode::AlwaysOn,
+            _ => FloatBadgeMode::Off,
+        }
+    }
+}
+
 /// Persistent runtime configuration for `windows-app`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
@@ -40,10 +68,20 @@ pub struct AppConfig {
     pub macro_enabled: bool,
     /// Allow macro expansion even when IME is in English (`E`) mode.
     pub macro_in_english: bool,
+    /// Remember V/E state per application executable name.
+    pub smart_switch: bool,
+    /// Bypass Telex transforms when a key is held down (key-repeat, e.g. WASD movement).
+    pub game_friendly_telex: bool,
+    /// Pressing `Esc` restores the active modified word back to raw ASCII keystrokes.
+    pub esc_restore_raw: bool,
+    /// Floating V/E badge overlay mode.
+    pub float_badge: FloatBadgeMode,
     /// Global shortcut for toggling V/E.
     pub toggle_hotkey: ToggleHotkey,
     /// Lowercase `.exe` basenames where Vietnamese processing is bypassed.
     pub excluded_apps: Vec<String>,
+    /// Per-app remembered Vietnamese enabled state (`exe_name -> enabled`).
+    pub smart_switch_map: BTreeMap<String, bool>,
 }
 
 impl Default for AppConfig {
@@ -53,6 +91,10 @@ impl Default for AppConfig {
             fix_browser_autosuggest: true,
             macro_enabled: true,
             macro_in_english: false,
+            smart_switch: true,
+            game_friendly_telex: true,
+            esc_restore_raw: true,
+            float_badge: FloatBadgeMode::FullscreenOnly,
             toggle_hotkey: ToggleHotkey::CtrlShift,
             excluded_apps: vec![
                 "valorant.exe".to_string(),
@@ -60,6 +102,7 @@ impl Default for AppConfig {
                 "cs2.exe".to_string(),
                 "windowsterminal.exe".to_string(),
             ],
+            smart_switch_map: BTreeMap::new(),
         }
     }
 }
@@ -70,12 +113,19 @@ impl AppConfig {
         let input_method = match self.core.input_method {
             InputMethod::Telex => "telex",
             InputMethod::Vni => "vni",
+            InputMethod::TelexVni => "telex_vni",
         };
         let tone_style = match self.core.tone_style {
             ToneStyle::New => "new",
             ToneStyle::Old => "old",
         };
         let excluded = self.excluded_apps.join(",");
+        let smart_map = self
+            .smart_switch_map
+            .iter()
+            .map(|(k, v)| format!("{k}:{}", if *v { "1" } else { "0" }))
+            .collect::<Vec<_>>()
+            .join(",");
 
         format!(
             "# VietKey-RS configuration\n\
@@ -86,11 +136,17 @@ impl AppConfig {
              auto_restore_english={}\n\
              free_tone={}\n\
              telex_w_as_u_horn={}\n\
+             quick_consonants={}\n\
              fix_browser_autosuggest={}\n\
              macro_enabled={}\n\
              macro_in_english={}\n\
+             smart_switch={}\n\
+             game_friendly_telex={}\n\
+             esc_restore_raw={}\n\
+             float_badge={}\n\
              toggle_hotkey={}\n\
-             excluded_apps={}\n",
+             excluded_apps={}\n\
+             smart_switch_map={}\n",
             self.core.enabled,
             input_method,
             tone_style,
@@ -98,11 +154,17 @@ impl AppConfig {
             self.core.auto_restore_english,
             self.core.free_tone,
             self.core.telex_w_as_u_horn,
+            self.core.quick_consonants,
             self.fix_browser_autosuggest,
             self.macro_enabled,
             self.macro_in_english,
+            self.smart_switch,
+            self.game_friendly_telex,
+            self.esc_restore_raw,
+            self.float_badge.as_str(),
             self.toggle_hotkey.as_str(),
             excluded,
+            smart_map,
         )
     }
 
@@ -129,6 +191,7 @@ impl AppConfig {
                 "input_method" => {
                     cfg.core.input_method = match val.to_ascii_lowercase().as_str() {
                         "vni" => InputMethod::Vni,
+                        "telex_vni" | "telexvni" | "telex+vni" => InputMethod::TelexVni,
                         _ => InputMethod::Telex,
                     };
                 }
@@ -146,11 +209,20 @@ impl AppConfig {
                 "telex_w_as_u_horn" => {
                     cfg.core.telex_w_as_u_horn = parse_bool(val, cfg.core.telex_w_as_u_horn);
                 }
+                "quick_consonants" => {
+                    cfg.core.quick_consonants = parse_bool(val, cfg.core.quick_consonants);
+                }
                 "fix_browser_autosuggest" => {
                     cfg.fix_browser_autosuggest = parse_bool(val, cfg.fix_browser_autosuggest);
                 }
                 "macro_enabled" => cfg.macro_enabled = parse_bool(val, cfg.macro_enabled),
                 "macro_in_english" => cfg.macro_in_english = parse_bool(val, cfg.macro_in_english),
+                "smart_switch" => cfg.smart_switch = parse_bool(val, cfg.smart_switch),
+                "game_friendly_telex" => {
+                    cfg.game_friendly_telex = parse_bool(val, cfg.game_friendly_telex);
+                }
+                "esc_restore_raw" => cfg.esc_restore_raw = parse_bool(val, cfg.esc_restore_raw),
+                "float_badge" => cfg.float_badge = FloatBadgeMode::from_ini(val),
                 "toggle_hotkey" => cfg.toggle_hotkey = ToggleHotkey::from_ini(val),
                 "excluded_apps" => {
                     cfg.excluded_apps = val
@@ -159,10 +231,43 @@ impl AppConfig {
                         .filter(|s| !s.is_empty())
                         .collect();
                 }
+                "smart_switch_map" => {
+                    cfg.smart_switch_map.clear();
+                    for entry in val.split(',') {
+                        if let Some((app, flag)) = entry.split_once(':') {
+                            let clean = extract_exe_basename(app);
+                            if !clean.is_empty() {
+                                cfg.smart_switch_map
+                                    .insert(clean, parse_bool(flag, true));
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         cfg
+    }
+
+    /// Looks up the remembered V/E state for `exe_name` when Smart Switch is enabled.
+    pub fn remembered_mode(&self, exe_name: &str) -> Option<bool> {
+        let key = extract_exe_basename(exe_name);
+        if key.is_empty() {
+            return None;
+        }
+        self.smart_switch_map.get(&key).copied()
+    }
+
+    /// Records the user's preferred V/E state for `exe_name` (up to 128 apps).
+    pub fn remember_mode(&mut self, exe_name: &str, enabled: bool) {
+        let key = extract_exe_basename(exe_name);
+        if key.is_empty() {
+            return;
+        }
+        if !self.smart_switch_map.contains_key(&key) && self.smart_switch_map.len() >= 128 {
+            return;
+        }
+        self.smart_switch_map.insert(key, enabled);
     }
 
     /// Returns `true` if `exe_name` (basename or full path) matches the exclude list (case-insensitive).

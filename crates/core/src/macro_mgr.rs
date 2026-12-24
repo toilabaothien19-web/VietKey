@@ -48,11 +48,11 @@ impl MacroTable {
                 continue;
             };
             let key = raw_key.trim().to_lowercase();
-            let val = raw_val.trim();
+            let val = unescape_macro_value(raw_val.trim());
             if key.is_empty() || val.is_empty() {
                 continue;
             }
-            table.entries.insert(key, val.to_string());
+            table.entries.insert(key, val);
         }
         table
     }
@@ -103,17 +103,56 @@ impl MacroTable {
         None
     }
 
-    /// Serializes entries in deterministic sorted order.
+    /// Serializes entries in deterministic sorted order, escaping newlines as `\n`.
     pub fn to_file_string(&self) -> String {
         let mut out = String::from("# VietKey-RS - Bảng gõ tắt (Macro)\n");
         for (k, v) in &self.entries {
             out.push_str(k);
             out.push('=');
-            out.push_str(v);
+            out.push_str(&escape_macro_value(v));
             out.push('\n');
         }
         out
     }
+}
+
+/// Unescapes `\n` into newline, `\t` into tab, and `\\` into a literal backslash
+/// (so `\\n` produces the two literal characters `\n`).
+pub fn unescape_macro_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Escapes backslashes, newlines, and tabs for single-line `macros.txt` storage.
+pub fn escape_macro_value(val: &str) -> String {
+    let mut out = String::with_capacity(val.len());
+    for ch in val.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => {}
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Returns `true` if `ch` is a printable delimiter that triggers macro expansion.
