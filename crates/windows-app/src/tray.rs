@@ -17,6 +17,11 @@ pub const IDM_TOGGLE_SPELLCHECK: usize = 1006;
 pub const IDM_TOGGLE_ENGLISH_RESTORE: usize = 1007;
 pub const IDM_TOGGLE_AUTOSUGGEST_FIX: usize = 1008;
 pub const IDM_TOGGLE_EXCLUDE_LAST_APP: usize = 1009;
+pub const IDM_TOGGLE_MACRO: usize = 1010;
+pub const IDM_TOGGLE_MACRO_ENGLISH: usize = 1011;
+pub const IDM_RELOAD_MACROS: usize = 1012;
+pub const IDM_TOGGLE_AUTOSTART: usize = 1013;
+pub const IDM_OPEN_SETTINGS: usize = 1020;
 pub const IDM_EXIT: usize = 1099;
 
 /// Renders a crisp 32x32 BGRA rounded badge icon (`'V'` red for Vietnamese, `'E'` blue for English).
@@ -188,6 +193,7 @@ pub mod os {
                 let _ = DestroyWindow(hwnd);
             }
         }
+        crate::settings_ui::os::destroy_settings_window();
         if let Some(mutex) = TRAY_STATE.get()
             && let Ok(mut icons) = mutex.lock()
         {
@@ -324,10 +330,15 @@ pub mod os {
         let Some(mutex) = global_state() else {
             return;
         };
-        let (cfg, last_app) = match mutex.lock() {
-            Ok(s) => (s.config.clone(), s.last_non_excluded_app.clone()),
+        let (cfg, last_app, macro_count) = match mutex.lock() {
+            Ok(s) => (
+                s.config.clone(),
+                s.last_non_excluded_app.clone(),
+                s.macros.len(),
+            ),
             Err(_) => return,
         };
+        let autostart_on = crate::autostart::is_autostart_enabled();
 
         // SAFETY: Menu handle is always destroyed before returning.
         unsafe {
@@ -344,6 +355,7 @@ pub mod os {
                 MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED }
             };
 
+            add_item(MF_STRING, IDM_OPEN_SETTINGS, "Cài đặt...");
             add_item(check(cfg.core.enabled), IDM_TOGGLE_ENABLED, "Gõ Tiếng Việt (V)");
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
             add_item(
@@ -384,6 +396,20 @@ pub mod os {
                 "Sửa lỗi thanh địa chỉ trình duyệt / Excel",
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
+            let macro_label = format!("Bật gõ tắt / Macro ({macro_count} mục)");
+            add_item(check(cfg.macro_enabled), IDM_TOGGLE_MACRO, &macro_label);
+            add_item(
+                check(cfg.macro_in_english),
+                IDM_TOGGLE_MACRO_ENGLISH,
+                "Gõ tắt cả khi ở chế độ Tiếng Anh (E)",
+            );
+            add_item(MF_STRING, IDM_RELOAD_MACROS, "Tải lại macros.txt");
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
+            add_item(
+                check(autostart_on),
+                IDM_TOGGLE_AUTOSTART,
+                "Khởi động cùng Windows",
+            );
             if last_app.is_empty() {
                 add_item(
                     MF_STRING | MF_GRAYED,
@@ -422,6 +448,15 @@ pub mod os {
             }
             return;
         }
+        if cmd == IDM_OPEN_SETTINGS {
+            crate::settings_ui::os::open_settings_window();
+            return;
+        }
+        if cmd == IDM_TOGGLE_AUTOSTART {
+            let currently_on = crate::autostart::is_autostart_enabled();
+            let _ = crate::autostart::set_autostart(!currently_on);
+            return;
+        }
 
         if let Some(mutex) = global_state()
             && let Ok(mut state) = mutex.lock()
@@ -442,6 +477,16 @@ pub mod os {
                 IDM_TOGGLE_AUTOSUGGEST_FIX => {
                     state.config.fix_browser_autosuggest = !state.config.fix_browser_autosuggest;
                 }
+                IDM_TOGGLE_MACRO => {
+                    state.config.macro_enabled = !state.config.macro_enabled;
+                }
+                IDM_TOGGLE_MACRO_ENGLISH => {
+                    state.config.macro_in_english = !state.config.macro_in_english;
+                }
+                IDM_RELOAD_MACROS => {
+                    state.reload_macros();
+                    return;
+                }
                 IDM_TOGGLE_EXCLUDE_LAST_APP => {
                     let app = state.last_non_excluded_app.clone();
                     if !app.is_empty() {
@@ -455,6 +500,7 @@ pub mod os {
 
             let core_cfg = state.config.core;
             state.engine.set_config(core_cfg);
+            state.english_macro_buf.clear();
             let _ = state.config.save();
         }
 
@@ -476,6 +522,8 @@ pub mod os {
                 let mouse_msg = (l_param & 0xFFFF) as UINT;
                 if mouse_msg == WM_LBUTTONUP {
                     handle_menu_command(hwnd, IDM_TOGGLE_ENABLED);
+                } else if mouse_msg == WM_LBUTTONDBLCLK {
+                    crate::settings_ui::os::open_settings_window();
                 } else if mouse_msg == WM_RBUTTONUP {
                     show_context_menu(hwnd);
                 }

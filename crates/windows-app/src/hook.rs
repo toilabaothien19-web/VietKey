@@ -3,7 +3,7 @@
 //! Strictly zero-panic inside the hook callback (no `.unwrap()`, `.expect()`, or `panic!()`).
 
 use std::sync::{Mutex, OnceLock};
-use vietkey_core::ImeEngine;
+use vietkey_core::{ImeEngine, MacroTable, MAX_WORD_LEN, is_macro_trigger_char};
 
 use crate::app_detect::AppCache;
 use crate::config::{AppConfig, ToggleHotkey};
@@ -15,10 +15,12 @@ use crate::win32::{
     VK_SPACE, VK_TAB, VK_UP,
 };
 
-/// Shared runtime state synchronized between the keyboard hook and the tray UI.
+/// Shared runtime state synchronized between the keyboard hook, tray menu, and Settings UI.
 pub struct SharedState {
     pub engine: ImeEngine,
     pub config: AppConfig,
+    pub macros: MacroTable,
+    pub english_macro_buf: String,
     pub app_cache: AppCache,
     pub hotkey: HotkeyTracker,
     pub last_non_excluded_app: String,
@@ -26,16 +28,23 @@ pub struct SharedState {
 }
 
 impl SharedState {
-    pub fn new(config: AppConfig) -> Self {
+    pub fn new(config: AppConfig, macros: MacroTable) -> Self {
         let engine = ImeEngine::new(config.core);
         Self {
             engine,
             config,
+            macros,
+            english_macro_buf: String::with_capacity(MAX_WORD_LEN),
             app_cache: AppCache::new(),
             hotkey: HotkeyTracker::new(),
             last_non_excluded_app: String::new(),
             tray_hwnd: 0,
         }
+    }
+
+    /// Reloads `macros.txt` from disk into the active table.
+    pub fn reload_macros(&mut self) {
+        self.macros = AppConfig::load_macros();
     }
 }
 
@@ -43,14 +52,45 @@ static STATE: OnceLock<Mutex<SharedState>> = OnceLock::new();
 
 /// Initializes global hook state (safe to call once at startup).
 #[allow(dead_code)]
-pub fn init_state(config: AppConfig) {
-    let _ = STATE.set(Mutex::new(SharedState::new(config)));
+pub fn init_state(config: AppConfig, macros: MacroTable) {
+    let _ = STATE.set(Mutex::new(SharedState::new(config, macros)));
 }
 
 /// Returns a reference to the global shared state mutex once initialized.
 #[allow(dead_code)]
 pub fn global_state() -> Option<&'static Mutex<SharedState>> {
     STATE.get()
+}
+
+/// Updates an English-mode macro tracking buffer for one typed character.
+/// Returns `Some((backspaces, replacement_with_delim))` when a macro triggers.
+pub fn step_english_macro(
+    buf: &mut String,
+    ch: char,
+    macros: &MacroTable,
+) -> Option<(u8, String)> {
+    if is_macro_trigger_char(ch) {
+        let result = macros.expand(buf).map(|expanded| {
+            let bs = buf.chars().count().min(u8::MAX as usize) as u8;
+            let mut out = String::with_capacity(expanded.len() + 4);
+            out.push_str(&expanded);
+            out.push(ch);
+            (bs, out)
+        });
+        buf.clear();
+        return result;
+    }
+
+    if ch.is_ascii_alphanumeric() {
+        if buf.len() < MAX_WORD_LEN {
+            buf.push(ch);
+        } else {
+            buf.clear();
+        }
+    } else {
+        buf.clear();
+    }
+    None
 }
 
 /// Converts a US-layout virtual-key code into a printable ASCII character.
@@ -306,6 +346,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         state.config.core.enabled = !state.config.core.enabled;
         let core_cfg = state.config.core;
         state.engine.set_config(core_cfg);
+        state.english_macro_buf.clear();
         if state.tray_hwnd != 0 {
             let hwnd = state.tray_hwnd as crate::win32::os::HWND;
             // SAFETY: Posting WM_APP_UPDATE_TRAY to our own hidden tray window is async & safe.
@@ -319,7 +360,14 @@ unsafe extern "system" fn low_level_keyboard_proc(
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     }
 
-    if !is_down || !state.config.core.enabled {
+    if !is_down {
+        return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
+    }
+
+    let vn_enabled = state.config.core.enabled;
+    let macro_in_en = state.config.macro_enabled && state.config.macro_in_english;
+    if !vn_enabled && !macro_in_en {
+        state.english_macro_buf.clear();
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     }
 
@@ -347,6 +395,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
     let SharedState {
         engine,
         config,
+        macros,
+        english_macro_buf,
         app_cache,
         last_non_excluded_app,
         ..
@@ -361,12 +411,14 @@ unsafe extern "system" fn low_level_keyboard_proc(
 
     if hwnd_changed {
         engine.reset();
+        english_macro_buf.clear();
         if !app_info.exe_name.is_empty() && !is_excluded {
             *last_non_excluded_app = app_info.exe_name.clone();
         }
     }
 
     if is_excluded {
+        english_macro_buf.clear();
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     }
 
@@ -377,10 +429,68 @@ unsafe extern "system" fn low_level_keyboard_proc(
     };
     if key_down(VK_CONTROL) || key_down(VK_MENU) || key_down(VK_LWIN) || key_down(VK_RWIN) {
         engine.reset();
+        english_macro_buf.clear();
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
     }
 
-    // 5. Navigation, commit, and backspace handling.
+    let re_emit_vk = |vk_code: u32| {
+        let vk = vk_code as u16;
+        let inputs = [
+            crate::win32::os::INPUT::keyboard_vk(vk, false, VIETKEY_EXTRA_INFO),
+            crate::win32::os::INPUT::keyboard_vk(vk, true, VIETKEY_EXTRA_INFO),
+        ];
+        // SAFETY: Valid stack array of two `INPUT` structs.
+        unsafe {
+            let _ = crate::win32::os::SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                core::mem::size_of::<crate::win32::os::INPUT>() as i32,
+            );
+        }
+    };
+
+    // 5. English-mode macro-only path.
+    if !config.core.enabled {
+        if is_reset_vk(kb.vk_code) {
+            english_macro_buf.clear();
+            return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
+        }
+        if kb.vk_code == VK_BACK {
+            let _ = english_macro_buf.pop();
+            return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
+        }
+        if is_commit_vk(kb.vk_code) {
+            let maybe = if kb.vk_code == crate::win32::VK_RETURN {
+                macros.expand(english_macro_buf).map(|expanded| {
+                    let bs = english_macro_buf.chars().count().min(u8::MAX as usize) as u8;
+                    (bs, expanded)
+                })
+            } else {
+                None
+            };
+            english_macro_buf.clear();
+            if let Some((bs, expanded)) = maybe {
+                let _ = send_replacement(bs, &expanded, strategy);
+                re_emit_vk(kb.vk_code);
+                return 1;
+            }
+            return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
+        }
+        let shift = key_down(VK_SHIFT);
+        // SAFETY: `GetKeyState` safely reads the Caps Lock toggle bit (low bit).
+        let caps_lock = unsafe { (GetKeyState(VK_CAPITAL as i32) & 0x0001) != 0 };
+        let Some(ch) = vk_to_char(kb.vk_code, shift, caps_lock) else {
+            english_macro_buf.clear();
+            return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
+        };
+        if let Some((bs, out)) = step_english_macro(english_macro_buf, ch, macros) {
+            let _ = send_replacement(bs, &out, strategy);
+            return 1;
+        }
+        return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
+    }
+
+    // 6. Vietnamese mode: Navigation, commit, macro expansion, and backspace handling.
     if is_reset_vk(kb.vk_code) {
         engine.reset();
         return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
@@ -389,6 +499,19 @@ unsafe extern "system" fn low_level_keyboard_proc(
     let action = if kb.vk_code == VK_BACK {
         engine.process_backspace()
     } else if is_commit_vk(kb.vk_code) {
+        if config.macro_enabled && kb.vk_code == crate::win32::VK_RETURN {
+            let raw = engine.raw_word();
+            let composed = engine.current_word();
+            if !raw.is_empty()
+                && let Some(expanded) = macros.expand_pair(raw.as_str(), composed.as_str())
+            {
+                let bs = composed.chars().count().min(u8::MAX as usize) as u8;
+                engine.reset();
+                let _ = send_replacement(bs, &expanded, strategy);
+                re_emit_vk(kb.vk_code);
+                return 1;
+            }
+        }
         engine.commit()
     } else {
         let shift = key_down(VK_SHIFT);
@@ -398,6 +521,21 @@ unsafe extern "system" fn low_level_keyboard_proc(
             engine.reset();
             return unsafe { CallNextHookEx(0, n_code, w_param, l_param) };
         };
+        if config.macro_enabled && is_macro_trigger_char(ch) {
+            let raw = engine.raw_word();
+            let composed = engine.current_word();
+            if !raw.is_empty()
+                && let Some(expanded) = macros.expand_pair(raw.as_str(), composed.as_str())
+            {
+                let bs = composed.chars().count().min(u8::MAX as usize) as u8;
+                engine.reset();
+                let mut out = String::with_capacity(expanded.len() + 4);
+                out.push_str(&expanded);
+                out.push(ch);
+                let _ = send_replacement(bs, &out, strategy);
+                return 1;
+            }
+        }
         engine.process_key(ch)
     };
 
@@ -405,23 +543,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
         KeyAction::PassThrough => unsafe { CallNextHookEx(0, n_code, w_param, l_param) },
         KeyAction::Replace { backspaces, text } => {
             let _ = send_replacement(backspaces, text.as_str(), strategy);
-            // If Enter/Tab triggered a commit restore, re-emit or let caller finish by passing
-            // through after releasing lock? For commit on Enter/Tab, we already replaced the
-            // word; also emit the Enter/Tab keystroke itself so the user doesn't press it twice.
             if is_commit_vk(kb.vk_code) {
-                let vk = kb.vk_code as u16;
-                let inputs = [
-                    crate::win32::os::INPUT::keyboard_vk(vk, false, VIETKEY_EXTRA_INFO),
-                    crate::win32::os::INPUT::keyboard_vk(vk, true, VIETKEY_EXTRA_INFO),
-                ];
-                // SAFETY: Valid stack array of two `INPUT` structs.
-                unsafe {
-                    let _ = crate::win32::os::SendInput(
-                        inputs.len() as u32,
-                        inputs.as_ptr(),
-                        core::mem::size_of::<crate::win32::os::INPUT>() as i32,
-                    );
-                }
+                re_emit_vk(kb.vk_code);
             }
             1
         }

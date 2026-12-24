@@ -36,6 +36,10 @@ pub struct AppConfig {
     pub core: Config,
     /// Enable EVKey-style U+200B workaround for Chromium/Firefox/Excel autocomplete.
     pub fix_browser_autosuggest: bool,
+    /// Enable macro / text expansion from `macros.txt`.
+    pub macro_enabled: bool,
+    /// Allow macro expansion even when IME is in English (`E`) mode.
+    pub macro_in_english: bool,
     /// Global shortcut for toggling V/E.
     pub toggle_hotkey: ToggleHotkey,
     /// Lowercase `.exe` basenames where Vietnamese processing is bypassed.
@@ -47,6 +51,8 @@ impl Default for AppConfig {
         Self {
             core: Config::default(),
             fix_browser_autosuggest: true,
+            macro_enabled: true,
+            macro_in_english: false,
             toggle_hotkey: ToggleHotkey::CtrlShift,
             excluded_apps: vec![
                 "valorant.exe".to_string(),
@@ -81,6 +87,8 @@ impl AppConfig {
              free_tone={}\n\
              telex_w_as_u_horn={}\n\
              fix_browser_autosuggest={}\n\
+             macro_enabled={}\n\
+             macro_in_english={}\n\
              toggle_hotkey={}\n\
              excluded_apps={}\n",
             self.core.enabled,
@@ -91,6 +99,8 @@ impl AppConfig {
             self.core.free_tone,
             self.core.telex_w_as_u_horn,
             self.fix_browser_autosuggest,
+            self.macro_enabled,
+            self.macro_in_english,
             self.toggle_hotkey.as_str(),
             excluded,
         )
@@ -101,7 +111,11 @@ impl AppConfig {
         let mut cfg = Self::default();
         for raw_line in content.lines() {
             let line = raw_line.trim();
-            if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
+            if line.is_empty()
+                || line.starts_with('#')
+                || line.starts_with(';')
+                || line.starts_with('[')
+            {
                 continue;
             }
             let Some((raw_key, raw_val)) = line.split_once('=') else {
@@ -135,6 +149,8 @@ impl AppConfig {
                 "fix_browser_autosuggest" => {
                     cfg.fix_browser_autosuggest = parse_bool(val, cfg.fix_browser_autosuggest);
                 }
+                "macro_enabled" => cfg.macro_enabled = parse_bool(val, cfg.macro_enabled),
+                "macro_in_english" => cfg.macro_in_english = parse_bool(val, cfg.macro_in_english),
                 "toggle_hotkey" => cfg.toggle_hotkey = ToggleHotkey::from_ini(val),
                 "excluded_apps" => {
                     cfg.excluded_apps = val
@@ -180,18 +196,46 @@ impl AppConfig {
         }
     }
 
-    /// Returns the configuration file path (`%APPDATA%\VietKey-RS\config.ini` on Windows).
-    pub fn config_path() -> PathBuf {
+    /// Returns the base VietKey-RS data directory (`%APPDATA%\VietKey-RS` on Windows).
+    pub fn data_dir() -> PathBuf {
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("VietKey-RS").join("config.ini");
+            return PathBuf::from(appdata).join("VietKey-RS");
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
-                .join(".config")
-                .join("vietkey-rs")
-                .join("config.ini");
+            return PathBuf::from(home).join(".config").join("vietkey-rs");
         }
-        std::env::temp_dir().join("vietkey-rs-config.ini")
+        std::env::temp_dir().join("vietkey-rs")
+    }
+
+    /// Returns the configuration file path (`%APPDATA%\VietKey-RS\config.ini` on Windows).
+    pub fn config_path() -> PathBuf {
+        Self::data_dir().join("config.ini")
+    }
+
+    /// Returns the macro table file path (`%APPDATA%\VietKey-RS\macros.txt` on Windows).
+    pub fn macros_path() -> PathBuf {
+        Self::data_dir().join("macros.txt")
+    }
+
+    /// Ensures `macros.txt` exists (creating the starter template if absent) and returns its path.
+    pub fn ensure_macros_file() -> PathBuf {
+        let path = Self::macros_path();
+        if !path.exists() {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(&path, vietkey_core::DEFAULT_MACROS_FILE);
+        }
+        path
+    }
+
+    /// Loads `macros.txt` from disk, returning an empty table on any error.
+    pub fn load_macros() -> vietkey_core::MacroTable {
+        let path = Self::macros_path();
+        match fs::read_to_string(path) {
+            Ok(content) => vietkey_core::MacroTable::from_str_content(&content),
+            Err(_) => vietkey_core::MacroTable::new(),
+        }
     }
 
     /// Loads config from disk, falling back to [`AppConfig::default`] on any error.
