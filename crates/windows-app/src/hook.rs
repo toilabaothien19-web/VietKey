@@ -300,9 +300,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
     };
 
     // 1. Toggle hotkey processing runs even when IME is currently in English mode.
-    let decision = state
-        .hotkey
-        .on_key(kb.vk_code, is_down, state.config.toggle_hotkey);
+    let toggle_hotkey = state.config.toggle_hotkey;
+    let decision = state.hotkey.on_key(kb.vk_code, is_down, toggle_hotkey);
     if decision.toggled {
         state.config.core.enabled = !state.config.core.enabled;
         let core_cfg = state.config.core;
