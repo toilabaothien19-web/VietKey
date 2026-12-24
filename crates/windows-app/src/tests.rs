@@ -531,3 +531,34 @@ fn float_badge_fullscreen_detection_allows_small_tolerance() {
     assert!(!is_rect_fullscreen(0, 0, 1920, 1040, 1920, 1080));
     assert!(!is_rect_fullscreen(0, 0, 0, 0, 0, 0));
 }
+
+#[test]
+fn branding_constants_and_tray_tooltip_match_fadex() {
+    assert_eq!(crate::settings_ui::BRAND_NAME, "VietKey by FadeX");
+    assert_eq!(
+        crate::settings_ui::GITHUB_URL,
+        "https://github.com/toilabaothien19-web/VietKey"
+    );
+    assert_eq!(crate::settings_ui::WEBSITE_URL, "https://fadex.vn");
+
+    assert_eq!(
+        crate::tray::format_tray_tooltip(true, InputMethod::Telex, ToneStyle::New),
+        "VietKey by FadeX [V] - Telex (Mới)"
+    );
+    assert_eq!(
+        crate::tray::format_tray_tooltip(false, InputMethod::TelexVni, ToneStyle::Old),
+        "VietKey by FadeX [E] - Tiếng Anh (Telex+VNI)"
+    );
+}
+
+#[test]
+fn windows_resource_metadata_contains_fadex_branding() {
+    let rc = include_str!("../assets/app.rc");
+    assert!(rc.contains("VALUE \"CompanyName\",      \"FadeX\""));
+    assert!(rc.contains("VALUE \"FileDescription\",  \"VietKey by FadeX\""));
+    assert!(rc.contains("VALUE \"ProductName\",      \"VietKey by FadeX\""));
+    assert!(rc.contains("VALUE \"LegalCopyright\",   \"Copyright (C) 2026 FadeX (GPL-3.0)\""));
+
+    let manifest = include_str!("../assets/app.manifest");
+    assert!(manifest.contains("<description>VietKey by FadeX</description>"));
+}

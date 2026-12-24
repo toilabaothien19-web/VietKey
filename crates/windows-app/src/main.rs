@@ -65,7 +65,7 @@ fn main() {
             "Phát hiện bộ gõ khác đang chạy ({}). Hãy tắt bớt để tránh xung đột phím.",
             conflicts.join(", ")
         );
-        tray::os::show_balloon(tray_hwnd, "VietKey-RS - Cảnh báo xung đột", &msg, true);
+        tray::os::show_balloon(tray_hwnd, "VietKey by FadeX - Cảnh báo xung đột", &msg, true);
     }
 
     let _ = float_badge::os::create_float_badge();
@@ -116,7 +116,7 @@ fn main() {
     let strategy = evkey_fixes::detect_send_strategy("chrome.exe", "Chrome_WidgetWin_1", true);
     let icon = tray::render_badge_icon_bgra('V');
     println!(
-        "VietKey-RS windows-app (Phase 3.5 ready for Windows build) - core: {sample} | macro(KO): {expanded} | recover: {recovered} | strategy: {strategy:?} | icon bytes: {}",
+        "VietKey by FadeX windows-app (Phase 3.5 ready for Windows build) - core: {sample} | macro(KO): {expanded} | recover: {recovered} | strategy: {strategy:?} | icon bytes: {}",
         icon.len()
     );
 }

@@ -6,7 +6,7 @@
     name="VietKeyRS.WindowsApp"
     type="win32"
   />
-  <description>VietKey - Lightweight Vietnamese IME in Rust</description>
+  <description>VietKey by FadeX</description>
 
   <!-- Modern Windows 10/11 Common Controls v6 -->
   <dependency>

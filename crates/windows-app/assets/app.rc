@@ -22,13 +22,13 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName",      "VietKey-RS Contributors"
-            VALUE "FileDescription",  "VietKey - Lightweight Vietnamese IME in Rust"
+            VALUE "CompanyName",      "FadeX"
+            VALUE "FileDescription",  "VietKey by FadeX"
             VALUE "FileVersion",      APP_VER_STR
             VALUE "InternalName",     "VietKey"
-            VALUE "LegalCopyright",   "Copyright (C) 2026 VietKey-RS Contributors (GPL-3.0)"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 FadeX (GPL-3.0)"
             VALUE "OriginalFilename", "VietKey.exe"
-            VALUE "ProductName",      "VietKey"
+            VALUE "ProductName",      "VietKey by FadeX"
             VALUE "ProductVersion",   APP_VER_STR
         END
     END

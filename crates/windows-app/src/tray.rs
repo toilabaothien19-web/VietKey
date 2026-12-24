@@ -32,6 +32,34 @@ pub const IDM_CLIP_STRIP: usize = 1033;
 pub const IDM_CLIP_RECOVER: usize = 1034;
 pub const IDM_EXIT: usize = 1099;
 
+/// Builds the System Tray tooltip string (always well within Win32's 128 UTF-16 char limit).
+pub fn format_tray_tooltip(
+    enabled: bool,
+    method: vietkey_core::InputMethod,
+    tone_style: vietkey_core::ToneStyle,
+) -> String {
+    let mode_label = match method {
+        vietkey_core::InputMethod::Telex => "Telex",
+        vietkey_core::InputMethod::Vni => "VNI",
+        vietkey_core::InputMethod::TelexVni => "Telex+VNI",
+    };
+    let tone_label = match tone_style {
+        vietkey_core::ToneStyle::New => "Mới",
+        vietkey_core::ToneStyle::Old => "Cũ",
+    };
+    if enabled {
+        format!(
+            "{} [V] - {mode_label} ({tone_label})",
+            crate::settings_ui::BRAND_NAME
+        )
+    } else {
+        format!(
+            "{} [E] - Tiếng Anh ({mode_label})",
+            crate::settings_ui::BRAND_NAME
+        )
+    }
+}
+
 /// Renders a crisp 32x32 BGRA icon using the default EVKey minimalist style
 /// (transparent background, pure white `'V'` or `'E'`).
 pub fn render_badge_icon_bgra(letter: char) -> [u8; ICON_SIZE * ICON_SIZE * 4] {
@@ -256,7 +284,7 @@ pub mod os {
     /// Creates the hidden tray owner window, registers the tray icon, and stores `hwnd`.
     pub fn create_tray() -> Result<HWND, u32> {
         let class_wide = to_wide_null(TRAY_CLASS_NAME);
-        let title_wide = to_wide_null("VietKey-RS");
+        let title_wide = to_wide_null(crate::settings_ui::BRAND_NAME);
 
         // SAFETY: All pointers remain valid for the duration of the Win32 calls.
         unsafe {
@@ -491,20 +519,7 @@ pub mod os {
             None => return,
         };
 
-        let mode_label = match method {
-            InputMethod::Telex => "Telex",
-            InputMethod::Vni => "VNI",
-            InputMethod::TelexVni => "Telex+VNI",
-        };
-        let tone_label = match tone_style {
-            ToneStyle::New => "Mới",
-            ToneStyle::Old => "Cũ",
-        };
-        let tip = if enabled {
-            format!("VietKey-RS [V] - {mode_label} ({tone_label})")
-        } else {
-            format!("VietKey-RS [E] - Tiếng Anh ({mode_label})")
-        };
+        let tip = format_tray_tooltip(enabled, method, tone_style);
 
         let mut nid = NOTIFYICONDATAW {
             h_wnd: hwnd,
@@ -638,7 +653,7 @@ pub mod os {
                 add_item(menu, check(excluded), IDM_TOGGLE_EXCLUDE_LAST_APP, &label);
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
-            add_item(menu, MF_STRING, IDM_EXIT, "Thoát VietKey-RS");
+            add_item(menu, MF_STRING, IDM_EXIT, "Thoát VietKey by FadeX");
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -665,9 +680,19 @@ pub mod os {
             None => return,
         };
         if crate::clipboard::os::convert_clipboard(action, method, tone_style) {
-            show_balloon(hwnd, "VietKey-RS", &format!("Đã chuyển Clipboard: {label}"), false);
+            show_balloon(
+                hwnd,
+                crate::settings_ui::BRAND_NAME,
+                &format!("Đã chuyển Clipboard: {label}"),
+                false,
+            );
         } else {
-            show_balloon(hwnd, "VietKey-RS", "Clipboard trống hoặc không chứa văn bản.", true);
+            show_balloon(
+                hwnd,
+                crate::settings_ui::BRAND_NAME,
+                "Clipboard trống hoặc không chứa văn bản.",
+                true,
+            );
         }
     }
 
