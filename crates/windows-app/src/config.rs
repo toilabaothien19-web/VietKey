@@ -58,6 +58,36 @@ impl FloatBadgeMode {
     }
 }
 
+/// System tray & float badge icon visual style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IconStyle {
+    /// Follow Windows Taskbar theme: white text on dark taskbar, dark text on light taskbar.
+    #[default]
+    Auto,
+    /// EVKey minimalist style: pure white letter on transparent background.
+    LightText,
+    /// Classic colored rounded badge (red `V` / blue `E`) with white letter.
+    ClassicBadge,
+}
+
+impl IconStyle {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            IconStyle::Auto => "auto",
+            IconStyle::LightText => "white",
+            IconStyle::ClassicBadge => "classic",
+        }
+    }
+
+    pub fn from_ini(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "white" | "light" | "light_text" | "evkey" => IconStyle::LightText,
+            "classic" | "badge" | "colored" => IconStyle::ClassicBadge,
+            _ => IconStyle::Auto,
+        }
+    }
+}
+
 /// Persistent runtime configuration for `windows-app`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
@@ -76,6 +106,8 @@ pub struct AppConfig {
     pub esc_restore_raw: bool,
     /// Floating V/E badge overlay mode.
     pub float_badge: FloatBadgeMode,
+    /// Tray / badge icon visual style.
+    pub icon_style: IconStyle,
     /// Global shortcut for toggling V/E.
     pub toggle_hotkey: ToggleHotkey,
     /// Lowercase `.exe` basenames where Vietnamese processing is bypassed.
@@ -95,6 +127,7 @@ impl Default for AppConfig {
             game_friendly_telex: true,
             esc_restore_raw: true,
             float_badge: FloatBadgeMode::FullscreenOnly,
+            icon_style: IconStyle::Auto,
             toggle_hotkey: ToggleHotkey::CtrlShift,
             excluded_apps: vec![
                 "valorant.exe".to_string(),
@@ -144,6 +177,7 @@ impl AppConfig {
              game_friendly_telex={}\n\
              esc_restore_raw={}\n\
              float_badge={}\n\
+             icon_style={}\n\
              toggle_hotkey={}\n\
              excluded_apps={}\n\
              smart_switch_map={}\n",
@@ -162,6 +196,7 @@ impl AppConfig {
             self.game_friendly_telex,
             self.esc_restore_raw,
             self.float_badge.as_str(),
+            self.icon_style.as_str(),
             self.toggle_hotkey.as_str(),
             excluded,
             smart_map,
@@ -223,6 +258,7 @@ impl AppConfig {
                 }
                 "esc_restore_raw" => cfg.esc_restore_raw = parse_bool(val, cfg.esc_restore_raw),
                 "float_badge" => cfg.float_badge = FloatBadgeMode::from_ini(val),
+                "icon_style" => cfg.icon_style = IconStyle::from_ini(val),
                 "toggle_hotkey" => cfg.toggle_hotkey = ToggleHotkey::from_ini(val),
                 "excluded_apps" => {
                     cfg.excluded_apps = val

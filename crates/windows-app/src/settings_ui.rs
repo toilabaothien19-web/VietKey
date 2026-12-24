@@ -24,6 +24,9 @@ pub const IDC_CHK_SMART_SWITCH: usize = 2017;
 pub const IDC_CHK_GAME_FRIENDLY: usize = 2018;
 pub const IDC_CHK_ESC_RESTORE: usize = 2019;
 pub const IDC_CHK_FLOAT_BADGE: usize = 2024;
+pub const IDC_RADIO_ICON_AUTO: usize = 2025;
+pub const IDC_RADIO_ICON_WHITE: usize = 2026;
+pub const IDC_RADIO_ICON_CLASSIC: usize = 2027;
 
 pub const IDC_BTN_OPEN_MACROS: usize = 2020;
 pub const IDC_BTN_OPEN_CONFIG: usize = 2021;
@@ -58,7 +61,7 @@ pub mod os {
     use super::*;
     use crate::app_detect::extract_exe_basename;
     use crate::autostart;
-    use crate::config::{AppConfig, FloatBadgeMode, ToggleHotkey};
+    use crate::config::{AppConfig, FloatBadgeMode, IconStyle, ToggleHotkey};
     use crate::hook::global_state;
     use crate::tray::WM_APP_UPDATE_TRAY;
     use crate::win32::os::*;
@@ -66,7 +69,7 @@ pub mod os {
 
     const SETTINGS_CLASS_NAME: &str = "VietKeyRSSettingsWindow";
     const WIN_W: i32 = 480;
-    const WIN_H: i32 = 720;
+    const WIN_H: i32 = 752;
 
     static SETTINGS_HWND: AtomicIsize = AtomicIsize::new(0);
     static SETTINGS_HANDLES: OnceLock<Mutex<Controls>> = OnceLock::new();
@@ -90,6 +93,9 @@ pub mod os {
         chk_smart_switch: HWND,
         chk_game_friendly: HWND,
         chk_float_badge: HWND,
+        radio_icon_auto: HWND,
+        radio_icon_white: HWND,
+        radio_icon_classic: HWND,
         chk_macro_enabled: HWND,
         chk_macro_english: HWND,
         lbl_macro_count: HWND,
@@ -342,7 +348,7 @@ pub mod os {
         // Group 2: Hệ thống & Gõ tắt
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Hệ thống, Nâng cao && Gõ tắt (Macro)", 0, BS_GROUPBOX,
-            16, 270, 432, 214, 0, dpi,
+            16, 270, 432, 242, 0, dpi,
         );
         c.chk_autostart = create_child(
             hwnd, hinst, font, "BUTTON", "Khởi động cùng Windows (HKCU\\...\\Run)", 0,
@@ -360,65 +366,81 @@ pub mod os {
             hwnd, hinst, font, "BUTTON", "Float Badge (icon V/E nổi ở góc màn hình khi Fullscreen)", 0,
             BS_AUTOCHECKBOX | WS_TABSTOP, 30, 372, 405, 22, IDC_CHK_FLOAT_BADGE, dpi,
         );
+        let _ = create_child(
+            hwnd, hinst, font, "STATIC", "Kiểu icon:", 0, 0, 30, 400, 68, 20, 0, dpi,
+        );
+        c.radio_icon_auto = create_child(
+            hwnd, hinst, font, "BUTTON", "Tự động", 0,
+            BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,
+            100, 398, 86, 22, IDC_RADIO_ICON_AUTO, dpi,
+        );
+        c.radio_icon_white = create_child(
+            hwnd, hinst, font, "BUTTON", "Chữ trắng (EVKey)", 0, BS_AUTORADIOBUTTON,
+            188, 398, 130, 22, IDC_RADIO_ICON_WHITE, dpi,
+        );
+        c.radio_icon_classic = create_child(
+            hwnd, hinst, font, "BUTTON", "Nền Đỏ-Xanh", 0, BS_AUTORADIOBUTTON,
+            322, 398, 112, 22, IDC_RADIO_ICON_CLASSIC, dpi,
+        );
         c.chk_macro_enabled = create_child(
             hwnd, hinst, font, "BUTTON", "Bật gõ tắt (Macro từ macros.txt)", 0,
-            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 398, 260, 22, IDC_CHK_MACRO_ENABLED, dpi,
+            BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 30, 426, 260, 22, IDC_CHK_MACRO_ENABLED, dpi,
         );
         c.lbl_macro_count = create_child(
-            hwnd, hinst, font, "STATIC", "", 0, 0, 305, 400, 130, 20, IDC_LBL_MACRO_COUNT, dpi,
+            hwnd, hinst, font, "STATIC", "", 0, 0, 305, 428, 130, 20, IDC_LBL_MACRO_COUNT, dpi,
         );
         c.chk_macro_english = create_child(
             hwnd, hinst, font, "BUTTON", "Cho phép gõ tắt cả khi ở chế độ Tiếng Anh (E)", 0,
-            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 424, 395, 22, IDC_CHK_MACRO_ENGLISH, dpi,
+            BS_AUTOCHECKBOX | WS_TABSTOP, 30, 452, 395, 22, IDC_CHK_MACRO_ENGLISH, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Mở macros.txt", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            30, 450, 125, 26, IDC_BTN_OPEN_MACROS, dpi,
+            30, 478, 125, 26, IDC_BTN_OPEN_MACROS, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Mở config.ini", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            165, 450, 125, 26, IDC_BTN_OPEN_CONFIG, dpi,
+            165, 478, 125, 26, IDC_BTN_OPEN_CONFIG, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Tải lại gõ tắt", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            300, 450, 130, 26, IDC_BTN_RELOAD_MACROS, dpi,
+            300, 478, 130, 26, IDC_BTN_RELOAD_MACROS, dpi,
         );
 
         // Group 3: Danh sách loại trừ ứng dụng
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Danh sách loại trừ ứng dụng (.exe)", 0, BS_GROUPBOX,
-            16, 494, 432, 132, 0, dpi,
+            16, 522, 432, 132, 0, dpi,
         );
         c.list_exclude = create_child(
             hwnd, hinst, font, "LISTBOX", "", WS_EX_CLIENTEDGE,
             LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_BORDER | WS_VSCROLL | WS_TABSTOP,
-            30, 518, 295, 68, IDC_LIST_EXCLUDE, dpi,
+            30, 546, 295, 68, IDC_LIST_EXCLUDE, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Xóa mục chọn", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            335, 518, 98, 28, IDC_BTN_DEL_EXCLUDE, dpi,
+            335, 546, 98, 28, IDC_BTN_DEL_EXCLUDE, dpi,
         );
         c.edit_exclude = create_child(
             hwnd, hinst, font, "EDIT", "", WS_EX_CLIENTEDGE,
             ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-            30, 592, 295, 24, IDC_EDIT_EXCLUDE, dpi,
+            30, 620, 295, 24, IDC_EDIT_EXCLUDE, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Thêm .exe", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            335, 591, 98, 26, IDC_BTN_ADD_EXCLUDE, dpi,
+            335, 619, 98, 26, IDC_BTN_ADD_EXCLUDE, dpi,
         );
 
         // Bottom bar
         c.lbl_status = create_child(
-            hwnd, hinst, font, "STATIC", "", 0, 0, 16, 644, 235, 22, IDC_LBL_STATUS, dpi,
+            hwnd, hinst, font, "STATIC", "", 0, 0, 16, 672, 235, 22, IDC_LBL_STATUS, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Lưu / Áp dụng", 0, BS_DEFPUSHBUTTON | WS_TABSTOP,
-            258, 638, 110, 30, IDC_BTN_SAVE, dpi,
+            258, 666, 110, 30, IDC_BTN_SAVE, dpi,
         );
         let _ = create_child(
             hwnd, hinst, font, "BUTTON", "Đóng", 0, BS_PUSHBUTTON | WS_TABSTOP,
-            376, 638, 72, 30, IDC_BTN_CLOSE, dpi,
+            376, 666, 72, 30, IDC_BTN_CLOSE, dpi,
         );
 
         if let Some(m) = SETTINGS_HANDLES.get() {
@@ -516,6 +538,12 @@ pub mod os {
         set_check(c.chk_smart_switch, cfg.smart_switch);
         set_check(c.chk_game_friendly, cfg.game_friendly_telex);
         set_check(c.chk_float_badge, cfg.float_badge != FloatBadgeMode::Off);
+        set_check(c.radio_icon_auto, cfg.icon_style == IconStyle::Auto);
+        set_check(c.radio_icon_white, cfg.icon_style == IconStyle::LightText);
+        set_check(
+            c.radio_icon_classic,
+            cfg.icon_style == IconStyle::ClassicBadge,
+        );
         set_check(c.chk_macro_enabled, cfg.macro_enabled);
         set_check(c.chk_macro_english, cfg.macro_in_english);
         set_text(c.lbl_macro_count, &format!("({macro_count} mục)"));
@@ -615,6 +643,13 @@ pub mod os {
                 FloatBadgeMode::FullscreenOnly
             } else {
                 FloatBadgeMode::Off
+            };
+            s.config.icon_style = if is_checked(c.radio_icon_white) {
+                IconStyle::LightText
+            } else if is_checked(c.radio_icon_classic) {
+                IconStyle::ClassicBadge
+            } else {
+                IconStyle::Auto
             };
             s.config.macro_enabled = is_checked(c.chk_macro_enabled);
             s.config.macro_in_english = is_checked(c.chk_macro_english);

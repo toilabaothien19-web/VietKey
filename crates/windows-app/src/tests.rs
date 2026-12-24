@@ -312,19 +312,60 @@ fn hotkey_tracker_alt_z_suppresses_and_ignores_ctrl_alt_z() {
 }
 
 #[test]
-fn tray_icon_renderer_produces_distinct_v_and_e_badges() {
+fn tray_icon_renderer_produces_minimalist_evkey_and_classic_icons() {
+    use crate::config::IconStyle;
+    use crate::tray::render_icon_bgra;
+
+    // Default render_badge_icon_bgra: EVKey minimalist transparent white V/E (32x32).
     let v_icon = render_badge_icon_bgra('V');
     let e_icon = render_badge_icon_bgra('E');
     assert_eq!(v_icon.len(), ICON_SIZE * ICON_SIZE * 4);
     assert_eq!(e_icon.len(), ICON_SIZE * ICON_SIZE * 4);
     assert_ne!(v_icon, e_icon);
 
-    // Check center-top background pixel at (4, 16) is opaque red for V and opaque blue for E.
-    let idx = (16 * ICON_SIZE + 4) * 4;
-    assert_eq!(v_icon[idx + 3], 255);
-    assert!(v_icon[idx + 2] > v_icon[idx], "V badge should be reddish");
-    assert_eq!(e_icon[idx + 3], 255);
-    assert!(e_icon[idx] > e_icon[idx + 2], "E badge should be bluish");
+    // Corner pixel (0, 0) must be completely transparent (alpha = 0).
+    assert_eq!(v_icon[3], 0);
+    assert_eq!(e_icon[3], 0);
+
+    // Bottom apex of 'V' around (16, 25) must be opaque pure white (#FFFFFF).
+    let apex_idx = (25 * ICON_SIZE + 16) * 4;
+    assert!(v_icon[apex_idx + 3] > 200, "V apex should be opaque");
+    assert_eq!(v_icon[apex_idx], v_icon[apex_idx + 1]);
+    assert_eq!(v_icon[apex_idx + 1], v_icon[apex_idx + 2]);
+
+    // Auto style on light taskbar renders dark text (#111111).
+    let v_light = render_icon_bgra('V', IconStyle::Auto, true, ICON_SIZE);
+    assert_eq!(v_light[3], 0);
+    assert!(v_light[apex_idx + 3] > 200);
+    assert!(v_light[apex_idx + 2] < 40, "light taskbar glyph should be dark");
+
+    // 16x16 renders cleanly with transparent corners and visible glyph pixels.
+    let v_16 = render_icon_bgra('V', IconStyle::LightText, false, 16);
+    assert_eq!(v_16.len(), 16 * 16 * 4);
+    assert_eq!(v_16[3], 0);
+    assert!(v_16.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+
+    // ClassicBadge renders opaque red (V) and blue (E) backgrounds.
+    let v_classic = render_icon_bgra('V', IconStyle::ClassicBadge, false, ICON_SIZE);
+    let e_classic = render_icon_bgra('E', IconStyle::ClassicBadge, false, ICON_SIZE);
+    let bg_idx = (16 * ICON_SIZE + 4) * 4;
+    assert_eq!(v_classic[bg_idx + 3], 255);
+    assert!(v_classic[bg_idx + 2] > v_classic[bg_idx], "V classic badge should be reddish");
+    assert_eq!(e_classic[bg_idx + 3], 255);
+    assert!(e_classic[bg_idx] > e_classic[bg_idx + 2], "E classic badge should be bluish");
+}
+
+#[test]
+fn config_icon_style_round_trips_in_ini() {
+    use crate::config::IconStyle;
+    let mut cfg = AppConfig::default();
+    assert_eq!(cfg.icon_style, IconStyle::Auto);
+
+    for style in [IconStyle::Auto, IconStyle::LightText, IconStyle::ClassicBadge] {
+        cfg.icon_style = style;
+        let parsed = AppConfig::from_ini_str(&cfg.to_ini_string());
+        assert_eq!(parsed.icon_style, style);
+    }
 }
 
 #[test]
