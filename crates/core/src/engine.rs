@@ -142,6 +142,15 @@ impl ImeEngine {
         out
     }
 
+    /// Returns the raw keystrokes recorded for the current active word buffer.
+    pub fn raw_word(&self) -> InlineString {
+        let mut out = InlineString::new();
+        for &ch in &self.raw[..self.raw_len] {
+            out.push(ch);
+        }
+        out
+    }
+
     /// Processes a single character keystroke and returns the minimal [`KeyAction`] diff.
     pub fn process_key(&mut self, ch: char) -> KeyAction {
         if !self.config.enabled {

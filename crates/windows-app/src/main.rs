@@ -2,10 +2,12 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod app_detect;
+mod autostart;
 mod config;
 mod evkey_fixes;
 mod hook;
 mod sender;
+mod settings_ui;
 mod tray;
 mod win32;
 
@@ -38,7 +40,9 @@ fn main() {
     }
 
     let app_config = config::AppConfig::load();
-    hook::init_state(app_config);
+    let _ = config::AppConfig::ensure_macros_file();
+    let macros = config::AppConfig::load_macros();
+    hook::init_state(app_config, macros);
 
     let tray_hwnd = match tray::os::create_tray() {
         Ok(hwnd) => hwnd,
@@ -61,7 +65,7 @@ fn main() {
     };
 
     let mut msg = MSG::default();
-    // SAFETY: Standard Win32 message loop for the hidden tray window and low-level hook.
+    // SAFETY: Standard Win32 message loop for the hidden tray window, settings UI, and hook.
     unsafe {
         while GetMessageW(&mut msg, 0, 0, 0) > 0 {
             let _ = TranslateMessage(&msg);
@@ -86,15 +90,17 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    use vietkey_core::ImeEngine;
+    use vietkey_core::{ImeEngine, MacroTable};
 
     let cfg = config::AppConfig::default();
+    let macros = MacroTable::from_str_content("vn=Việt Nam\nko=không\n");
     let mut engine = ImeEngine::new(cfg.core);
     let sample = engine.process_str_and_commit("Vieetj Nam ");
+    let expanded = macros.expand("KO").unwrap_or_default();
     let strategy = evkey_fixes::detect_send_strategy("chrome.exe", "Chrome_WidgetWin_1", true);
     let icon = tray::render_badge_icon_bgra('V');
     println!(
-        "VietKey-RS windows-app (Phase 2 ready for Windows build) - core: {sample} | strategy: {strategy:?} | icon bytes: {}",
+        "VietKey-RS windows-app (Phase 3 ready for Windows build) - core: {sample} | macro(KO): {expanded} | strategy: {strategy:?} | icon bytes: {}",
         icon.len()
     );
 }

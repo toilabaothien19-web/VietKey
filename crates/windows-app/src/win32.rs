@@ -88,6 +88,78 @@ pub const BI_RGB: u32 = 0;
 pub const DIB_RGB_COLORS: u32 = 0;
 pub const HWND_MESSAGE: isize = -3;
 
+// Window & Control Messages / Styles (Settings UI)
+pub const WM_CREATE: u32 = 0x0001;
+pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_SETFONT: u32 = 0x0030;
+pub const WM_LBUTTONDBLCLK: u32 = 0x0203;
+pub const WM_CTLCOLORSTATIC: u32 = 0x0138;
+
+pub const WS_OVERLAPPED: u32 = 0x0000_0000;
+pub const WS_CAPTION: u32 = 0x00C0_0000;
+pub const WS_SYSMENU: u32 = 0x0008_0000;
+pub const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+pub const WS_CHILD: u32 = 0x4000_0000;
+pub const WS_VISIBLE: u32 = 0x1000_0000;
+pub const WS_TABSTOP: u32 = 0x0001_0000;
+pub const WS_GROUP: u32 = 0x0002_0000;
+pub const WS_BORDER: u32 = 0x0080_0000;
+pub const WS_VSCROLL: u32 = 0x0020_0000;
+pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
+
+pub const BS_PUSHBUTTON: u32 = 0x0000;
+pub const BS_DEFPUSHBUTTON: u32 = 0x0001;
+pub const BS_AUTOCHECKBOX: u32 = 0x0003;
+pub const BS_GROUPBOX: u32 = 0x0007;
+pub const BS_AUTORADIOBUTTON: u32 = 0x0009;
+
+pub const ES_AUTOHSCROLL: u32 = 0x0080;
+
+pub const LBS_NOTIFY: u32 = 0x0001;
+pub const LBS_NOINTEGRALHEIGHT: u32 = 0x0100;
+
+pub const BM_GETCHECK: u32 = 0x00F0;
+pub const BM_SETCHECK: u32 = 0x00F1;
+pub const BST_UNCHECKED: usize = 0;
+pub const BST_CHECKED: usize = 1;
+
+pub const LB_ADDSTRING: u32 = 0x0180;
+pub const LB_DELETESTRING: u32 = 0x0182;
+pub const LB_RESETCONTENT: u32 = 0x0184;
+pub const LB_GETCURSEL: u32 = 0x0188;
+pub const LB_GETCOUNT: u32 = 0x018B;
+pub const LB_ERR: isize = -1;
+
+pub const SW_HIDE: i32 = 0;
+pub const SW_SHOWNORMAL: i32 = 1;
+pub const SW_SHOW: i32 = 5;
+pub const SW_RESTORE: i32 = 9;
+
+pub const SM_CXSCREEN: i32 = 0;
+pub const SM_CYSCREEN: i32 = 1;
+pub const COLOR_BTNFACE: isize = 15;
+pub const IDC_ARROW: usize = 32512;
+pub const DEFAULT_GUI_FONT: i32 = 17;
+
+pub const FW_NORMAL: i32 = 400;
+pub const FW_SEMIBOLD: i32 = 600;
+pub const DEFAULT_CHARSET: u32 = 1;
+pub const OUT_DEFAULT_PRECIS: u32 = 0;
+pub const CLIP_DEFAULT_PRECIS: u32 = 0;
+pub const CLEARTYPE_QUALITY: u32 = 5;
+pub const DEFAULT_PITCH: u32 = 0;
+pub const FF_SWISS: u32 = 2 << 4;
+
+// Registry (Autostart)
+pub const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+pub const KEY_QUERY_VALUE: u32 = 0x0001;
+pub const KEY_SET_VALUE: u32 = 0x0002;
+pub const KEY_READ: u32 = 0x20019;
+pub const KEY_WRITE: u32 = 0x20006;
+pub const REG_SZ: u32 = 1;
+pub const ERROR_SUCCESS: i32 = 0;
+pub const ERROR_FILE_NOT_FOUND: i32 = 2;
+
 // -----------------------------------------------------------------------------
 // UTF-16 Helpers (shared across OSes)
 // -----------------------------------------------------------------------------
@@ -137,6 +209,8 @@ pub mod os {
     pub type HMENU = isize;
     pub type HBITMAP = isize;
     pub type HDC = isize;
+    pub type HFONT = isize;
+    pub type HKEY = isize;
     pub type HANDLE = isize;
     pub type BOOL = i32;
     pub type UINT = u32;
@@ -456,11 +530,26 @@ pub mod os {
         pub fn GetCursorPos(lp_point: *mut POINT) -> BOOL;
         pub fn CreateIconIndirect(piconinfo: *const ICONINFO) -> HICON;
         pub fn DestroyIcon(h_icon: HICON) -> BOOL;
+        pub fn LoadCursorW(h_instance: HINSTANCE, lp_cursor_name: *const u16) -> HCURSOR;
+        pub fn IsWindow(h_wnd: HWND) -> BOOL;
+        pub fn ShowWindow(h_wnd: HWND, n_cmd_show: i32) -> BOOL;
+        pub fn SendMessageW(h_wnd: HWND, msg: UINT, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
+        pub fn GetWindowTextW(h_wnd: HWND, lp_string: *mut u16, n_max_count: i32) -> i32;
+        pub fn GetWindowTextLengthW(h_wnd: HWND) -> i32;
+        pub fn SetWindowTextW(h_wnd: HWND, lp_string: *const u16) -> BOOL;
+        pub fn GetSystemMetrics(n_index: i32) -> i32;
+        pub fn GetDpiForWindow(h_wnd: HWND) -> UINT;
+        pub fn EnableWindow(h_wnd: HWND, b_enable: BOOL) -> BOOL;
     }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         pub fn GetModuleHandleW(lp_module_name: *const u16) -> HMODULE;
+        pub fn GetModuleFileNameW(
+            h_module: HMODULE,
+            lp_filename: *mut u16,
+            n_size: DWORD,
+        ) -> DWORD;
         pub fn OpenProcess(
             dw_desired_access: DWORD,
             b_inherit_handle: BOOL,
@@ -484,6 +573,14 @@ pub mod os {
     #[link(name = "shell32")]
     unsafe extern "system" {
         pub fn Shell_NotifyIconW(dw_message: DWORD, lp_data: *const NOTIFYICONDATAW) -> BOOL;
+        pub fn ShellExecuteW(
+            hwnd: HWND,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
     }
 
     #[link(name = "gdi32")]
@@ -503,6 +600,52 @@ pub mod os {
             n_bit_count: UINT,
             lp_bits: *const c_void,
         ) -> HBITMAP;
+        pub fn CreateFontW(
+            c_height: i32,
+            c_width: i32,
+            c_escapement: i32,
+            c_orientation: i32,
+            c_weight: i32,
+            b_italic: DWORD,
+            b_underline: DWORD,
+            b_strike_out: DWORD,
+            i_char_set: DWORD,
+            i_out_precision: DWORD,
+            i_clip_precision: DWORD,
+            i_quality: DWORD,
+            i_pitch_and_family: DWORD,
+            psz_face_name: *const u16,
+        ) -> HFONT;
+        pub fn GetStockObject(i: i32) -> isize;
         pub fn DeleteObject(ho: isize) -> BOOL;
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        pub fn RegOpenKeyExW(
+            h_key: HKEY,
+            lp_sub_key: *const u16,
+            ul_options: DWORD,
+            sam_desired: DWORD,
+            phk_result: *mut HKEY,
+        ) -> i32;
+        pub fn RegSetValueExW(
+            h_key: HKEY,
+            lp_value_name: *const u16,
+            reserved: DWORD,
+            dw_type: DWORD,
+            lp_data: *const u8,
+            cb_data: DWORD,
+        ) -> i32;
+        pub fn RegDeleteValueW(h_key: HKEY, lp_value_name: *const u16) -> i32;
+        pub fn RegQueryValueExW(
+            h_key: HKEY,
+            lp_value_name: *const u16,
+            lp_reserved: *mut DWORD,
+            lp_type: *mut DWORD,
+            lp_data: *mut u8,
+            lpcb_data: *mut DWORD,
+        ) -> i32;
+        pub fn RegCloseKey(h_key: HKEY) -> i32;
     }
 }

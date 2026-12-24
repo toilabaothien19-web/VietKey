@@ -339,4 +339,66 @@ fn win32_utf16_helpers_null_terminate_and_truncate_safely() {
 fn config_path_ends_with_config_ini() {
     let path = AppConfig::config_path();
     assert!(path.to_string_lossy().ends_with("config.ini"));
+    let macros = AppConfig::macros_path();
+    assert!(macros.to_string_lossy().ends_with("macros.txt"));
+}
+
+#[test]
+fn config_macro_flags_round_trip_in_ini() {
+    let mut cfg = AppConfig::default();
+    assert!(cfg.macro_enabled);
+    assert!(!cfg.macro_in_english);
+    cfg.macro_enabled = false;
+    cfg.macro_in_english = true;
+
+    let parsed = AppConfig::from_ini_str(&cfg.to_ini_string());
+    assert!(!parsed.macro_enabled);
+    assert!(parsed.macro_in_english);
+}
+
+#[test]
+fn english_macro_stepper_expands_on_delimiters_and_preserves_case() {
+    let macros = vietkey_core::MacroTable::from_str_content("vn=Việt Nam\nko=không\n");
+    let mut buf = String::new();
+
+    assert_eq!(crate::hook::step_english_macro(&mut buf, 'K', &macros), None);
+    assert_eq!(crate::hook::step_english_macro(&mut buf, 'o', &macros), None);
+    let expanded = crate::hook::step_english_macro(&mut buf, ' ', &macros);
+    assert_eq!(expanded, Some((2, "Không ".to_string())));
+    assert!(buf.is_empty());
+
+    assert_eq!(crate::hook::step_english_macro(&mut buf, 'V', &macros), None);
+    assert_eq!(crate::hook::step_english_macro(&mut buf, 'N', &macros), None);
+    assert_eq!(
+        crate::hook::step_english_macro(&mut buf, ',', &macros),
+        Some((2, "VIỆT NAM,".to_string()))
+    );
+
+    // Non-matching word clears cleanly on punctuation.
+    assert_eq!(crate::hook::step_english_macro(&mut buf, 'h', &macros), None);
+    assert_eq!(crate::hook::step_english_macro(&mut buf, 'i', &macros), None);
+    assert_eq!(crate::hook::step_english_macro(&mut buf, '.', &macros), None);
+    assert!(buf.is_empty());
+}
+
+#[test]
+fn autostart_format_command_quotes_and_is_idempotent() {
+    assert_eq!(
+        crate::autostart::format_autostart_command(r"C:\Program Files\VietKey-RS\windows-app.exe"),
+        r#""C:\Program Files\VietKey-RS\windows-app.exe""#
+    );
+    assert_eq!(
+        crate::autostart::format_autostart_command(r#"  "C:\VietKey\app.exe"  "#),
+        r#""C:\VietKey\app.exe""#
+    );
+    assert_eq!(crate::autostart::format_autostart_command("   "), "");
+}
+
+#[test]
+fn settings_scale_dpi_behaves_correctly() {
+    assert_eq!(crate::settings_ui::scale_dpi(100, 96), 100);
+    assert_eq!(crate::settings_ui::scale_dpi(100, 120), 125);
+    assert_eq!(crate::settings_ui::scale_dpi(100, 144), 150);
+    assert_eq!(crate::settings_ui::scale_dpi(100, 192), 200);
+    assert_eq!(crate::settings_ui::scale_dpi(100, 0), 100);
 }
