@@ -1,64 +1,69 @@
-# VietKey-RS
+# VietKey by FadeX
 
-Bộ gõ tiếng Việt mã nguồn mở thế hệ mới viết bằng **Rust** — siêu nhẹ (**0 dependency ngoài**), độ trễ thấp, kết hợp lõi chuẩn xác của **UniKey** với trải nghiệm hiện đại của **EVKey**.
+**VietKey by FadeX** là bộ gõ tiếng Việt mã nguồn mở dành cho Windows, được viết hoàn toàn bằng **Rust** kết hợp **Win32 API thuần** với mục tiêu siêu nhẹ, ổn định, an toàn và hoạt động 100% ngoại tuyến.
+
+- **Trang chủ:** [fadex.vn](https://fadex.vn)
+- **Mã nguồn:** [github.com/toilabaothien19-web/VietKey](https://github.com/toilabaothien19-web/VietKey)
+- **Giấy phép:** GNU GPL-3.0
+
+---
+
+## Điểm nổi bật
+
+- **Siêu nhẹ & 0 thư viện ngoài:** Toàn bộ lõi xử lý và giao diện Win32 native được biên dịch không phụ thuộc crate bên thứ ba, file thực thi gọn nhẹ (~130 KB), tiêu thụ RAM tối thiểu.
+- **100% Ngoại tuyến & Minh bạch:** Không chứa mã kết nối mạng, không thu thập dữ liệu bàn phím, không gửi telemetry.
+- **Không yêu cầu quyền Administrator:** Chạy ở mức `asInvoker`, tự khởi động qua `HKCU`, hỗ trợ DPI Per-Monitor V2 chuẩn Windows 11.
+- **Thân thiện với game & lập trình:** Tự động loại trừ các ứng dụng/game cấu hình sẵn, hỗ trợ chống dính dấu khi giữ phím di chuyển và ghi nhớ trạng thái gõ theo từng cửa sổ.
+
+---
 
 ## Tính năng chính
 
-### Lõi xử lý tiếng Việt (`crates/core` — thuần Rust, không phụ thuộc OS)
-- **Kiểu gõ:** Telex, VNI và **Telex + VNI** song song (`InputMethod::TelexVni`).
-- **Quy tắc đặt dấu:** Kiểu mới (`hoà`, `tuý`, `khoẻ`) và Kiểu cũ (`hòa`, `túy`, `khỏe`), tự động dịch chuyển dấu khi thêm/xóa ký tự.
-- **Xử lý âm vị học đầy đủ:** `ươ`/`uơ` (`thuở` vs `thương`, `huơ` vs `hươu`), `uô`, `iê`, `yê`, `uyê`, `gi`, `qu`, `oao`/`oeo`, hoàn nguyên phím khi gõ đúp (`aaa`, `ddd`, `aww`, `ww`, `ass`, `a11`,...).
-- **Kiểm tra chính tả & tự khôi phục từ tiếng Anh:** Tránh biến dạng `rust`, `async`, `window`, `buffer`, `firefox`, `workflow`, `wrong`, `core`, `theme`,...
-- **Gõ tắt phụ âm nhanh (tùy chọn):** Phụ âm đầu `f→ph`, `j→gi`, `w→qu` (gõ đúp hoàn nguyên), phụ âm cuối `g→ng`, `h→nh`, `k→ch`.
-- **Gõ tắt / Macro:** Hỗ trợ file `%APPDATA%\VietKey-RS\macros.txt` (`tu_tat=noi_dung`), giữ hoa/thường thông minh (`vn`→`Việt Nam`, `ko`→`không`, `Ko`→`Không`, `KO`→`KHÔNG`), hỗ trợ xuống dòng `\n` (và `\\n` nếu muốn in literal `\n`).
-- **Chuyển đổi văn bản:** Cứu chữ quên bật dấu (`"tooi ddi hocj"` → `"tôi đi học"`), bỏ dấu tiếng Việt (NFC/NFD kể cả `đ/Đ`), `CHỮ HOA`, `chữ thường`, `Viết hoa đầu câu`.
+### Gõ tiếng Việt & Chính tả
+- **Kiểu gõ linh hoạt:** Hỗ trợ **Telex**, **VNI** và chế độ song song **Telex + VNI**.
+- **Quy tắc đặt dấu:** Tùy chọn kiểu mới (`hoà`, `uý`) hoặc kiểu cũ (`hòa`, `úy`).
+- **Kiểm tra chính tả & Tự khôi phục:** Tự động nhận diện và khôi phục từ tiếng Anh khi gõ sai cấu trúc âm tiết tiếng Việt.
+- **Hoàn nguyên nhanh bằng `Esc`:** Nhấn `Esc` khi đang gõ dở để trả lại nguyên văn chuỗi ký tự gốc.
+- **Gõ tắt phụ âm nhanh (tùy chọn):** Hỗ trợ phụ âm đầu (`f`→`ph`, `j`→`gi`, `w`→`qu`) và phụ âm cuối (`g`→`ng`, `h`→`nh`, `k`→`ch`).
+- **Sửa lỗi thanh địa chỉ trình duyệt:** Khắc phục tình trạng nhân đôi hoặc ăn ký tự trên thanh địa chỉ trình duyệt và các ô nhập liệu có tự động gợi ý.
 
-### Ứng dụng Windows (`crates/windows-app` — Win32 Native, 0 crate ngoài)
-- **An toàn & siêu nhẹ:** Hook `WH_KEYBOARD_LL` **zero-panic**, không cấp phát heap thừa trong hot-path, lọc sự kiện tự gửi bằng `dwExtraInfo` (`0x564B_5253`), chạy quyền tối thiểu `asInvoker` (không cần UAC).
-- **Sửa lỗi gợi ý EVKey:** Tự phát hiện thanh địa chỉ Chromium/Edge/Brave/Firefox và Excel để chèn `U+200B` tránh dính chữ gợi ý.
-- **Loại trừ ứng dụng (Exclude Apps):** Tự bỏ qua các game/terminal cấu hình sẵn (`valorant.exe`, `cs2.exe`, `windowsterminal.exe`,...).
-- **Smart Switch:** Tự nhớ trạng thái V/E theo từng ứng dụng.
-- **Game-Friendly Telex:** Bỏ qua phím lặp (`key repeat`) khi giữ `W/A/S/D` di chuyển trong game.
-- **Cứu chữ & Clipboard Converter:** Phím tắt `Ctrl + Shift + F9` hoặc menu chuột phải System Tray → **Công cụ chuyển mã Clipboard**.
-- **Phát hiện xung đột bộ gõ khác:** Cảnh báo nhẹ khi khởi động nếu UniKey / EVKey / OpenKey đang chạy song song.
-- **Icon tối giản chuẩn EVKey & Float Badge:** Nền trong suốt chữ `V`/`E` sắc nét (chống răng cưa 4×4 SDF), tự đổi Trắng/Đen theo theme thanh Taskbar Windows 10/11 (hoặc chọn cố định trong Cài đặt), kèm Float Badge nổi gọn nhẹ khi chạy Fullscreen.
-- **Giao diện cài đặt Native Win32:** DPI-aware (`PerMonitorV2`), font `Segoe UI`, Windows Common Controls v6, khởi động cùng Windows qua `HKCU\...\Run`.
+### Tự động hóa & Tiện ích nâng cao
+- **Gõ tắt (Macro):** Hỗ trợ viết hoa thông minh (`ko`→`không`, `Ko`→`Không`, `KO`→`KHÔNG`), hỗ trợ nhiều dòng (`\n`) và tùy chọn bật ngay cả ở chế độ Tiếng Anh (`E`).
+- **Smart Switch:** Tự động ghi nhớ và chuyển đổi trạng thái Việt (`V`) / Anh (`E`) riêng cho từng ứng dụng.
+- **Danh sách loại trừ (Exclude List):** Tự động bỏ qua xử lý phím khi chuyển sang các ứng dụng/game trong danh sách (mặc định có sẵn `valorant.exe`, `cs2.exe`, `windowsterminal.exe`, dễ dàng thêm/xóa trong Cài đặt).
+- **Game-Friendly Telex:** Bỏ qua phím đang bị giữ lặp liên tục (`W/A/S/D`) để không làm gián đoạn thao tác di chuyển trong game.
+- **Cứu chữ quên bật dấu & Chuyển mã Clipboard:**
+  - Bôi đen đoạn gõ nhầm khi quên bật tiếng Việt (ví dụ `tooi ddi hocj`) và nhấn phím tắt để chuyển lại thành `tôi đi học`.
+  - Công cụ chuyển đổi nhanh qua Clipboard: `CHỮ HOA`, `chữ thường`, `Viết hoa đầu câu`, `Bỏ dấu tiếng Việt`.
+- **Phát hiện xung đột:** Tự động kiểm tra và cảnh báo nếu phát hiện bộ gõ tiếng Việt khác đang chạy song song.
+
+### Giao diện & Hiển thị
+- **Biểu tượng khay hệ thống tối giản:** Chữ `V` / `E` sắc nét trên nền trong suốt, tự động đổi màu trắng/đen theo giao diện Sáng/Tối của Taskbar Windows (kèm tùy chọn luôn chữ trắng hoặc nền Đỏ-Xanh cổ điển).
+- **Float Badge (tùy chọn):** Hiển thị biểu tượng `V`/`E` nhỏ nổi ở góc màn hình khi chạy ứng dụng toàn màn hình (không cướp focus).
+- **Cửa sổ Cài đặt Native:** Mở nhanh bằng cách nhấp đúp vào biểu tượng khay hệ thống.
+
+---
 
 ## Phím tắt mặc định
 
 | Phím tắt | Chức năng |
-| --- | --- |
-| `Ctrl + Shift` *(hoặc `Alt + Z`)* | Chuyển nhanh Tiếng Việt (`V`) / Tiếng Anh (`E`) |
-| `Esc` *(khi đang gõ dở)* | Hoàn nguyên từ đang gõ về đúng chuỗi ASCII gốc |
-| `Ctrl + Shift + F9` | Cứu đoạn văn bản bôi đen bị gõ nhầm khi quên bật tiếng Việt |
-| Click trái icon khay | Chuyển nhanh `V` / `E` |
-| Double-click icon khay | Mở cửa sổ **Cài đặt** |
-| Click phải icon khay | Menu tùy chỉnh nhanh & Công cụ Clipboard |
+| :--- | :--- |
+| `Ctrl + Shift` hoặc `Alt + Z` | Chuyển đổi nhanh chế độ Tiếng Việt (`V`) / Tiếng Anh (`E`) |
+| `Esc` | Hoàn nguyên từ đang gõ về chuỗi ký tự gốc |
+| `Ctrl + Shift + F9` | Cứu đoạn văn bản đã bôi đen bị gõ nhầm lúc quên bật dấu |
 
-## Đường dẫn dữ liệu người dùng (Windows)
+---
 
-- Cấu hình: `%APPDATA%\VietKey-RS\config.ini`
-- Bảng gõ tắt (Macro): `%APPDATA%\VietKey-RS\macros.txt`
+## Cấu hình & Gõ tắt
 
-## Build & Kiểm thử
+Toàn bộ dữ liệu cấu hình được lưu cục bộ tại thư mục:
+- **Cài đặt:** `%APPDATA%\VietKey-RS\config.ini`
+- **Bảng gõ tắt:** `%APPDATA%\VietKey-RS\macros.txt`
 
-```bash
-# Chạy toàn bộ unit tests
-cargo test --workspace
-
-# Kiểm tra lint nghiêm ngặt
-cargo clippy --workspace --all-targets -- -D warnings
-
-# Build bản phát hành (trên Windows sẽ tự nhúng icon .ico, app.manifest và VERSIONINFO)
-cargo build --release -p windows-app
-```
-
-## Minh bạch & Bảo mật
-
-- **Zero external dependencies:** Toàn bộ workspace chỉ sử dụng thư viện chuẩn Rust (`std`) và Win32 API công khai — dễ kiểm toán mã nguồn.
-- **Binary Hygiene:** Không nén UPX, không làm rối mã (obfuscation), nhúng đầy đủ `VERSIONINFO` và `app.manifest`.
-- Xem chi tiết quy trình ký số Authenticode, SignPath.io và hướng dẫn báo cáo False Positive tại [SECURITY_AND_SIGNING.md](SECURITY_AND_SIGNING.md).
-
-## Giấy phép
-
-Phát hành theo giấy phép **GNU General Public License v3.0 (GPL-3.0-or-later)** — xem chi tiết tại [LICENSE](LICENSE).
+Định dạng file `macros.txt` (mỗi dòng một từ tắt, dùng `#` để ghi chú, dùng `\n` để xuống dòng):
+```text
+# Ví dụ gõ tắt
+vn=Việt Nam
+ko=không
+dc=được
+sig=Trân trọng,\nFadeX
