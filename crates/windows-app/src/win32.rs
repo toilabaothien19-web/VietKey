@@ -201,6 +201,49 @@ pub const TRANSPARENT_BK: i32 = 1;
 pub const PS_SOLID: i32 = 0;
 pub const MF_POPUP: u32 = 0x0000_0010;
 
+// Modern Dark UI: owner-draw, ComboBox, DWM dark title bar, redraw, cursors, icons
+pub const WM_ERASEBKGND: u32 = 0x0014;
+pub const WM_SETCURSOR: u32 = 0x0020;
+pub const WM_DRAWITEM: u32 = 0x002B;
+pub const WM_SETICON: u32 = 0x0080;
+pub const WM_CTLCOLOREDIT: u32 = 0x0133;
+pub const WM_CTLCOLORLISTBOX: u32 = 0x0134;
+pub const WM_CTLCOLORBTN: u32 = 0x0135;
+pub const WM_CTLCOLORDLG: u32 = 0x0136;
+
+pub const ICON_SMALL: usize = 0;
+pub const ICON_BIG: usize = 1;
+pub const IDI_APP_ICON: usize = 1;
+pub const IDC_HAND: usize = 32649;
+
+pub const BS_OWNERDRAW: u32 = 0x0000_000B;
+pub const SS_NOTIFY: u32 = 0x0000_0100;
+
+pub const CBN_SELCHANGE: usize = 1;
+pub const CBS_DROPDOWNLIST: u32 = 0x0003;
+pub const CBS_HASSTRINGS: u32 = 0x0200;
+pub const CB_ADDSTRING: u32 = 0x0143;
+pub const CB_GETCURSEL: u32 = 0x0147;
+pub const CB_RESETCONTENT: u32 = 0x014B;
+pub const CB_SETCURSEL: u32 = 0x014E;
+
+pub const ODS_SELECTED: u32 = 0x0001;
+pub const ODS_DISABLED: u32 = 0x0004;
+pub const ODS_FOCUS: u32 = 0x0010;
+
+pub const DT_LEFT: u32 = 0x0000;
+pub const DT_END_ELLIPSIS: u32 = 0x8000;
+pub const NULL_PEN: i32 = 8;
+pub const FW_BOLD: i32 = 700;
+
+pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+pub const SWP_NOZORDER: u32 = 0x0004;
+pub const SWP_FRAMECHANGED: u32 = 0x0020;
+pub const RDW_INVALIDATE: u32 = 0x0001;
+pub const RDW_ERASE: u32 = 0x0004;
+pub const RDW_ALLCHILDREN: u32 = 0x0080;
+pub const RDW_UPDATENOW: u32 = 0x0100;
+
 // -----------------------------------------------------------------------------
 // UTF-16 Helpers (shared across OSes)
 // -----------------------------------------------------------------------------
@@ -533,6 +576,20 @@ pub mod os {
         pub rgb_reserved: [u8; 32],
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct DRAWITEMSTRUCT {
+        pub ctl_type: UINT,
+        pub ctl_id: UINT,
+        pub item_id: UINT,
+        pub item_action: UINT,
+        pub item_state: UINT,
+        pub hwnd_item: HWND,
+        pub hdc: HDC,
+        pub rc_item: RECT,
+        pub item_data: usize,
+    }
+
     // Compile-time ABI layout verification for Windows x64.
     #[cfg(target_pointer_width = "64")]
     const _: () = {
@@ -548,6 +605,7 @@ pub mod os {
         assert!(core::mem::size_of::<ICONINFO>() == 32);
         assert!(core::mem::size_of::<PROCESSENTRY32W>() == 568);
         assert!(core::mem::size_of::<PAINTSTRUCT>() == 72);
+        assert!(core::mem::size_of::<DRAWITEMSTRUCT>() == 64);
     };
 
     #[link(name = "user32")]
@@ -668,6 +726,23 @@ pub mod os {
             lp_timer_func: *const c_void,
         ) -> usize;
         pub fn KillTimer(h_wnd: HWND, u_id_event: usize) -> BOOL;
+        pub fn LoadIconW(h_instance: HINSTANCE, lp_icon_name: *const u16) -> HICON;
+        pub fn GetClientRect(h_wnd: HWND, lp_rect: *mut RECT) -> BOOL;
+        pub fn FillRect(hdc: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
+        pub fn RedrawWindow(
+            h_wnd: HWND,
+            lprc_update: *const RECT,
+            hrgn_update: isize,
+            flags: UINT,
+        ) -> BOOL;
+        pub fn AdjustWindowRectExForDpi(
+            lp_rect: *mut RECT,
+            dw_style: DWORD,
+            b_menu: BOOL,
+            dw_ex_style: DWORD,
+            dpi: UINT,
+        ) -> BOOL;
+        pub fn SetCursor(h_cursor: HCURSOR) -> HCURSOR;
     }
 
     #[link(name = "kernel32")]
@@ -766,8 +841,31 @@ pub mod os {
             width: i32,
             height: i32,
         ) -> BOOL;
+        pub fn Ellipse(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> BOOL;
+        pub fn MoveToEx(hdc: HDC, x: i32, y: i32, lppt: *mut POINT) -> BOOL;
+        pub fn LineTo(hdc: HDC, x: i32, y: i32) -> BOOL;
         pub fn SetBkMode(hdc: HDC, mode: i32) -> i32;
+        pub fn SetBkColor(hdc: HDC, color: DWORD) -> DWORD;
         pub fn SetTextColor(hdc: HDC, color: DWORD) -> DWORD;
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        pub fn DwmSetWindowAttribute(
+            hwnd: HWND,
+            dw_attribute: DWORD,
+            pv_attribute: *const c_void,
+            cb_attribute: DWORD,
+        ) -> i32;
+    }
+
+    #[link(name = "uxtheme")]
+    unsafe extern "system" {
+        pub fn SetWindowTheme(
+            hwnd: HWND,
+            psz_sub_app_name: *const u16,
+            psz_sub_id_list: *const u16,
+        ) -> i32;
     }
 
     #[link(name = "advapi32")]

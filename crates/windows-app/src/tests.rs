@@ -312,11 +312,11 @@ fn hotkey_tracker_alt_z_suppresses_and_ignores_ctrl_alt_z() {
 }
 
 #[test]
-fn tray_icon_renderer_produces_minimalist_evkey_and_classic_icons() {
+fn tray_icon_renderer_produces_hollow_solid_and_classic_icons() {
     use crate::config::IconStyle;
     use crate::tray::render_icon_bgra;
 
-    // Default render_badge_icon_bgra: EVKey minimalist transparent white V/E (32x32).
+    // Default render_badge_icon_bgra: hollow/outlined transparent white V/E (32x32).
     let v_icon = render_badge_icon_bgra('V');
     let e_icon = render_badge_icon_bgra('E');
     assert_eq!(v_icon.len(), ICON_SIZE * ICON_SIZE * 4);
@@ -327,23 +327,48 @@ fn tray_icon_renderer_produces_minimalist_evkey_and_classic_icons() {
     assert_eq!(v_icon[3], 0);
     assert_eq!(e_icon[3], 0);
 
-    // Bottom apex of 'V' around (16, 25) must be opaque pure white (#FFFFFF).
-    let apex_idx = (25 * ICON_SIZE + 16) * 4;
-    assert!(v_icon[apex_idx + 3] > 200, "V apex should be opaque");
-    assert_eq!(v_icon[apex_idx], v_icon[apex_idx + 1]);
-    assert_eq!(v_icon[apex_idx + 1], v_icon[apex_idx + 2]);
+    // Hollow interior of 'V' around (16, 23) must stay transparent (alpha = 0).
+    let interior_idx = (23 * ICON_SIZE + 16) * 4;
+    assert_eq!(v_icon[interior_idx + 3], 0, "hollow V interior should be transparent");
 
-    // Auto style on light taskbar renders dark text (#111111).
-    let v_light = render_icon_bgra('V', IconStyle::Auto, true, ICON_SIZE);
+    // Dark taskbar hollow icon must contain opaque pure white (#FFFFFF) outline pixels.
+    assert!(
+        v_icon
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] == 255 && p[0] == 255 && p[1] == 255 && p[2] == 255)
+    );
+    assert!(
+        e_icon
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] == 255 && p[0] == 255 && p[1] == 255 && p[2] == 255)
+    );
+
+    // Hollow style on light taskbar renders dark (#111111) outline pixels.
+    let v_light = render_icon_bgra('V', IconStyle::Hollow, true, ICON_SIZE);
     assert_eq!(v_light[3], 0);
-    assert!(v_light[apex_idx + 3] > 200);
-    assert!(v_light[apex_idx + 2] < 40, "light taskbar glyph should be dark");
+    assert_eq!(v_light[interior_idx + 3], 0);
+    assert!(
+        v_light
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] == 255 && p[0] < 30 && p[1] < 30 && p[2] < 30)
+    );
 
-    // 16x16 renders cleanly with transparent corners and visible glyph pixels.
-    let v_16 = render_icon_bgra('V', IconStyle::LightText, false, 16);
+    // Solid style fills interior of 'V' around (16, 23) with opaque white.
+    let v_solid = render_icon_bgra('V', IconStyle::Solid, false, ICON_SIZE);
+    assert_eq!(v_solid[3], 0);
+    assert!(v_solid[interior_idx + 3] > 200, "solid V interior should be opaque");
+
+    // 16x16 hollow icon renders cleanly with transparent corners and visible outline pixels.
+    let v_16 = render_icon_bgra('V', IconStyle::Hollow, false, 16);
     assert_eq!(v_16.len(), 16 * 16 * 4);
     assert_eq!(v_16[3], 0);
-    assert!(v_16.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+    assert!(v_16.as_chunks::<4>().0.iter().any(|p| p[3] > 180));
 
     // ClassicBadge renders opaque red (V) and blue (E) backgrounds.
     let v_classic = render_icon_bgra('V', IconStyle::ClassicBadge, false, ICON_SIZE);
@@ -356,16 +381,28 @@ fn tray_icon_renderer_produces_minimalist_evkey_and_classic_icons() {
 }
 
 #[test]
-fn config_icon_style_round_trips_in_ini() {
-    use crate::config::IconStyle;
+fn config_icon_style_and_theme_round_trip_in_ini() {
+    use crate::config::{IconStyle, ThemeMode};
     let mut cfg = AppConfig::default();
-    assert_eq!(cfg.icon_style, IconStyle::Auto);
+    assert_eq!(cfg.icon_style, IconStyle::Hollow);
+    assert_eq!(cfg.ui_theme, ThemeMode::Dark);
 
-    for style in [IconStyle::Auto, IconStyle::LightText, IconStyle::ClassicBadge] {
+    for style in [IconStyle::Hollow, IconStyle::Solid, IconStyle::ClassicBadge] {
         cfg.icon_style = style;
         let parsed = AppConfig::from_ini_str(&cfg.to_ini_string());
         assert_eq!(parsed.icon_style, style);
     }
+
+    for theme in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::Auto] {
+        cfg.ui_theme = theme;
+        let parsed = AppConfig::from_ini_str(&cfg.to_ini_string());
+        assert_eq!(parsed.ui_theme, theme);
+    }
+
+    // Legacy INI compatibility
+    assert_eq!(IconStyle::from_ini("auto"), IconStyle::Hollow);
+    assert_eq!(IconStyle::from_ini("white"), IconStyle::Solid);
+    assert_eq!(IconStyle::from_ini("classic"), IconStyle::ClassicBadge);
 }
 
 #[test]
@@ -534,6 +571,7 @@ fn float_badge_fullscreen_detection_allows_small_tolerance() {
 
 #[test]
 fn branding_constants_and_tray_tooltip_match_fadex() {
+    assert_eq!(crate::settings_ui::APP_NAME, "VietKey");
     assert_eq!(crate::settings_ui::BRAND_NAME, "VietKey by FadeX");
     assert_eq!(
         crate::settings_ui::GITHUB_URL,
@@ -543,22 +581,55 @@ fn branding_constants_and_tray_tooltip_match_fadex() {
 
     assert_eq!(
         crate::tray::format_tray_tooltip(true, InputMethod::Telex, ToneStyle::New),
-        "VietKey by FadeX [V] - Telex (Mới)"
+        "VietKey [V] - Telex (Mới)"
     );
     assert_eq!(
         crate::tray::format_tray_tooltip(false, InputMethod::TelexVni, ToneStyle::Old),
-        "VietKey by FadeX [E] - Tiếng Anh (Telex+VNI)"
+        "VietKey [E] - Tiếng Anh (Telex+VNI)"
     );
 }
 
 #[test]
 fn windows_resource_metadata_contains_fadex_branding() {
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.1.0");
+
     let rc = include_str!("../assets/app.rc");
     assert!(rc.contains("VALUE \"CompanyName\",      \"FadeX\""));
     assert!(rc.contains("VALUE \"FileDescription\",  \"VietKey by FadeX\""));
-    assert!(rc.contains("VALUE \"ProductName\",      \"VietKey by FadeX\""));
+    assert!(rc.contains("VALUE \"ProductName\",      \"VietKey\""));
     assert!(rc.contains("VALUE \"LegalCopyright\",   \"Copyright (C) 2026 FadeX (GPL-3.0)\""));
 
     let manifest = include_str!("../assets/app.manifest");
+    assert!(manifest.contains("version=\"1.1.0.0\""));
     assert!(manifest.contains("<description>VietKey by FadeX</description>"));
+}
+
+#[test]
+fn ui_contains_zero_evkey_references() {
+    assert!(!include_str!("settings_ui.rs").contains("EVKey"));
+    assert!(!include_str!("tray.rs").contains("EVKey"));
+}
+
+#[test]
+fn theme_palette_dark_and_light_match_spec() {
+    use crate::config::ThemeMode;
+    use crate::settings_ui::{ThemePalette, palette_for, rgb};
+
+    let dark = ThemePalette::dark();
+    assert!(dark.is_dark);
+    assert_eq!(dark.window_bg, rgb(0x1C, 0x1C, 0x1C));
+    assert_eq!(dark.card_bg, rgb(0x26, 0x26, 0x26));
+    assert_eq!(dark.card_border, rgb(0x38, 0x38, 0x38));
+    assert_eq!(dark.accent, rgb(0x4C, 0xC2, 0xFF));
+    assert_eq!(dark.text_primary, rgb(0xF3, 0xF3, 0xF3));
+    assert_eq!(dark.text_secondary, rgb(0xA0, 0xA0, 0xA0));
+    assert_eq!(dark.link_text, rgb(0x4C, 0xC2, 0xFF));
+
+    let light = ThemePalette::light();
+    assert!(!light.is_dark);
+
+    assert_eq!(palette_for(ThemeMode::Dark, true), dark);
+    assert_eq!(palette_for(ThemeMode::Light, false), light);
+    assert_eq!(palette_for(ThemeMode::Auto, true), light);
+    assert_eq!(palette_for(ThemeMode::Auto, false), dark);
 }

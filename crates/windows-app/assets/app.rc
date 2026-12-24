@@ -28,7 +28,7 @@ BEGIN
             VALUE "InternalName",     "VietKey"
             VALUE "LegalCopyright",   "Copyright (C) 2026 FadeX (GPL-3.0)"
             VALUE "OriginalFilename", "VietKey.exe"
-            VALUE "ProductName",      "VietKey by FadeX"
+            VALUE "ProductName",      "VietKey"
             VALUE "ProductVersion",   APP_VER_STR
         END
     END
