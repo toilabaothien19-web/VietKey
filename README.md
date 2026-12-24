@@ -61,9 +61,50 @@ Toàn bộ dữ liệu cấu hình được lưu cục bộ tại thư mục:
 - **Bảng gõ tắt:** `%APPDATA%\VietKey-RS\macros.txt`
 
 Định dạng file `macros.txt` (mỗi dòng một từ tắt, dùng `#` để ghi chú, dùng `\n` để xuống dòng):
+
 ```text
 # Ví dụ gõ tắt
 vn=Việt Nam
 ko=không
 dc=được
 sig=Trân trọng,\nFadeX
+```
+
+---
+
+## Tự biên dịch từ mã nguồn
+
+Yêu cầu **Rust** (stable toolchain) với target `x86_64-pc-windows-msvc`:
+
+```bash
+# Chạy toàn bộ unit tests
+cargo test --workspace
+
+# Kiểm tra lints
+cargo clippy --workspace --all-targets -- -D warnings
+
+# Biên dịch bản release cho Windows x64
+cargo build --release -p windows-app --target x86_64-pc-windows-msvc
+```
+
+File thực thi sau khi biên dịch nằm tại `target/x86_64-pc-windows-msvc/release/windows-app.exe`.
+
+---
+
+## Bảo mật & Quyền riêng tư
+
+VietKey by FadeX chạy hoàn toàn ngoại tuyến và không lưu trữ hay truyền tải bất kỳ dữ liệu bàn phím nào. Xem chi tiết tại [PRIVACY.md](PRIVACY.md) và [SECURITY_AND_SIGNING.md](SECURITY_AND_SIGNING.md).
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Committers and Reviewers:** Lê Huỳnh Bảo Thiện (`@toilabaothien19-web`)
+- **Approvers:** Lê Huỳnh Bảo Thiện (`@toilabaothien19-web`)
+- **Privacy Policy:** This program runs 100% offline and does not collect, store, or transmit any keystrokes or user data. See [PRIVACY.md](PRIVACY.md) for details.
+
+---
+
+## Giấy phép
+
+Dự án được phát hành theo giấy phép **GNU General Public License v3.0 (GPL-3.0)**. Xem chi tiết trong file [LICENSE](LICENSE).
