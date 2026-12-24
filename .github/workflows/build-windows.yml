@@ -42,7 +42,7 @@ jobs:
           Get-FileHash -Path $exe -Algorithm SHA256 | Format-List
 
       - name: Upload Windows .exe artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: windows-app-x86_64-windows
           path: target/x86_64-pc-windows-msvc/release/windows-app.exe
