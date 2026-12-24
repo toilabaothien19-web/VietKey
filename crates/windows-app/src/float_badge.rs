@@ -193,15 +193,28 @@ pub mod os {
                 0
             }
             WM_PAINT => {
-                let enabled = match global_state() {
+                let (enabled, icon_style) = match global_state() {
                     Some(m) => match m.try_lock() {
-                        Ok(s) => s.config.core.enabled,
-                        Err(_) => true,
+                        Ok(s) => (s.config.core.enabled, s.config.icon_style),
+                        Err(_) => (true, crate::config::IconStyle::Auto),
                     },
-                    None => true,
+                    None => (true, crate::config::IconStyle::Auto),
                 };
-                // Win32 COLORREF is 0x00BBGGRR: Red (#D92D20), Blue (#2563EB), White (#FFFFFF).
-                let bg_color: DWORD = if enabled { 0x0020_2DD9 } else { 0x00EB_6325 };
+                // Win32 COLORREF is 0x00BBGGRR.
+                let (bg_color, fg_color): (DWORD, DWORD) = match icon_style {
+                    crate::config::IconStyle::ClassicBadge => {
+                        let bg = if enabled { 0x0020_2DD9 } else { 0x00EB_6325 };
+                        (bg, 0x00FF_FFFF)
+                    }
+                    crate::config::IconStyle::LightText => (0x001E_1E1E, 0x00FF_FFFF),
+                    crate::config::IconStyle::Auto => {
+                        if crate::tray::is_system_light_theme() {
+                            (0x00F2_F2F2, 0x0011_1111)
+                        } else {
+                            (0x001E_1E1E, 0x00FF_FFFF)
+                        }
+                    }
+                };
                 let glyph = if enabled { "V" } else { "E" };
                 let glyph_w = to_wide_null(glyph);
 
@@ -231,7 +244,7 @@ pub mod os {
 
                         let face = to_wide_null("Segoe UI");
                         let font = CreateFontW(
-                            -((h * 60) / 100),
+                            -((h * 64) / 100),
                             0,
                             0,
                             0,
@@ -253,7 +266,7 @@ pub mod os {
                         };
 
                         let _ = SetBkMode(hdc, TRANSPARENT_BK);
-                        let _ = SetTextColor(hdc, 0x00FF_FFFF);
+                        let _ = SetTextColor(hdc, fg_color);
                         let mut text_rc = RECT {
                             left: 0,
                             top: 0,

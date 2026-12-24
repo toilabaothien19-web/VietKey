@@ -1,7 +1,9 @@
-//! System tray icon generator (`V`/`E` badges) and basic Win32 tray menu.
+//! System tray icon generator (EVKey minimalist transparent `V`/`E` + classic badge)
+//! and Win32 tray menu with automatic Windows Taskbar Light/Dark theme detection.
 
 #![allow(dead_code)]
 
+use crate::config::IconStyle;
 use crate::win32::WM_APP;
 
 pub const ICON_SIZE: usize = 32;
@@ -30,50 +32,99 @@ pub const IDM_CLIP_STRIP: usize = 1033;
 pub const IDM_CLIP_RECOVER: usize = 1034;
 pub const IDM_EXIT: usize = 1099;
 
-/// Renders a crisp 32x32 BGRA rounded badge icon (`'V'` red for Vietnamese, `'E'` blue for English).
+/// Renders a crisp 32x32 BGRA icon using the default EVKey minimalist style
+/// (transparent background, pure white `'V'` or `'E'`).
 pub fn render_badge_icon_bgra(letter: char) -> [u8; ICON_SIZE * ICON_SIZE * 4] {
-    let mut buf = [0u8; ICON_SIZE * ICON_SIZE * 4];
-    let is_v = letter.eq_ignore_ascii_case(&'V');
+    let vec = render_icon_bgra(letter, IconStyle::LightText, false, ICON_SIZE);
+    let mut out = [0u8; ICON_SIZE * ICON_SIZE * 4];
+    let n = out.len().min(vec.len());
+    out[..n].copy_from_slice(&vec[..n]);
+    out
+}
 
-    // Badge colors in BGRA order:
-    // Vietnamese ('V'): #D92D20 (R=217, G=45, B=32)
-    // English    ('E'): #2563EB (R=37,  G=99, B=235)
+/// Renders an anti-aliased `size x size` BGRA icon (premultiplied alpha) using 4x4 supersampling
+/// over normalized SDF geometry so both `16x16` and `32x32` look razor-sharp.
+pub fn render_icon_bgra(
+    letter: char,
+    style: IconStyle,
+    light_taskbar: bool,
+    size: usize,
+) -> Vec<u8> {
+    let mut buf = vec![0u8; size * size * 4];
+    if size == 0 {
+        return buf;
+    }
+
+    let is_v = letter.eq_ignore_ascii_case(&'V');
+    let use_badge = style == IconStyle::ClassicBadge;
+    let use_dark_text = style == IconStyle::Auto && light_taskbar;
+
+    // Foreground color (B, G, R)
+    let (fg_b, fg_g, fg_r) = if use_dark_text {
+        (17u8, 17u8, 17u8) // #111111 for light Taskbar
+    } else {
+        (255u8, 255u8, 255u8) // #FFFFFF pure white (EVKey style / dark Taskbar)
+    };
+
+    // Classic badge background color (B, G, R): Red #D92D20 (V), Blue #2563EB (E).
     let (bg_b, bg_g, bg_r) = if is_v { (32u8, 45u8, 217u8) } else { (235u8, 99u8, 37u8) };
 
-    // Rounded rectangle SDF parameters in [0, 32).
-    let half = 14.0f32;
-    let radius = 6.0f32;
+    const SAMPLES: usize = 4;
+    let inv_size = 1.0 / size as f32;
+    let inv_samples = 1.0 / (SAMPLES * SAMPLES) as f32;
 
-    for y in 0..ICON_SIZE {
-        for x in 0..ICON_SIZE {
-            let px = (x as f32 + 0.5) - 16.0;
-            let py = (y as f32 + 0.5) - 16.0;
-            let qx = px.abs() - (half - radius);
-            let qy = py.abs() - (half - radius);
-            let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-            let inside = qx.max(qy).min(0.0);
-            let dist = outside + inside - radius;
+    for y in 0..size {
+        for x in 0..size {
+            let mut fg_cov = 0.0f32;
+            let mut bg_cov = 0.0f32;
 
-            let idx = (y * ICON_SIZE + x) * 4;
-            if dist <= 0.5 {
-                let alpha = (0.5 - dist).clamp(0.0, 1.0);
-                let a_byte = (alpha * 255.0).round() as u8;
-                let glyph = if is_v {
-                    is_pixel_in_v(x, y)
-                } else {
-                    is_pixel_in_e(x, y)
-                };
-                if glyph {
-                    buf[idx] = 255;
-                    buf[idx + 1] = 255;
-                    buf[idx + 2] = 255;
-                    buf[idx + 3] = a_byte;
-                } else {
-                    buf[idx] = bg_b;
-                    buf[idx + 1] = bg_g;
-                    buf[idx + 2] = bg_r;
-                    buf[idx + 3] = a_byte;
+            for sy in 0..SAMPLES {
+                for sx in 0..SAMPLES {
+                    let u = (x as f32 + (sx as f32 + 0.5) / SAMPLES as f32) * inv_size;
+                    let v = (y as f32 + (sy as f32 + 0.5) / SAMPLES as f32) * inv_size;
+
+                    let inside_glyph = if use_badge {
+                        // Slightly inset glyph when framed inside the rounded square badge.
+                        let gu = (u - 0.5) / 0.72 + 0.5;
+                        let gv = (v - 0.5) / 0.72 + 0.5;
+                        is_point_in_glyph(gu, gv, is_v)
+                    } else {
+                        is_point_in_glyph(u, v, is_v)
+                    };
+
+                    if inside_glyph {
+                        fg_cov += 1.0;
+                    }
+                    if use_badge && is_point_in_rounded_square(u, v) {
+                        bg_cov += 1.0;
+                    }
                 }
+            }
+
+            fg_cov *= inv_samples;
+            bg_cov *= inv_samples;
+
+            let idx = (y * size + x) * 4;
+            if use_badge {
+                if bg_cov > 0.0 {
+                    let out_a = bg_cov.clamp(0.0, 1.0);
+                    let t = (fg_cov / bg_cov).clamp(0.0, 1.0);
+                    let r = bg_r as f32 * (1.0 - t) + fg_r as f32 * t;
+                    let g = bg_g as f32 * (1.0 - t) + fg_g as f32 * t;
+                    let b = bg_b as f32 * (1.0 - t) + fg_b as f32 * t;
+                    // Premultiply RGB by alpha for clean Win32 CreateIconIndirect blending.
+                    buf[idx] = (b * out_a).round() as u8;
+                    buf[idx + 1] = (g * out_a).round() as u8;
+                    buf[idx + 2] = (r * out_a).round() as u8;
+                    buf[idx + 3] = (out_a * 255.0).round() as u8;
+                }
+            } else if fg_cov > 0.0 {
+                let out_a = fg_cov.clamp(0.0, 1.0);
+                // Transparent background (alpha = 0 outside glyph), premultiplied glyph color.
+                buf[idx] = (fg_b as f32 * out_a).round() as u8;
+                buf[idx + 1] = (fg_g as f32 * out_a).round() as u8;
+                buf[idx + 2] = (fg_r as f32 * out_a).round() as u8;
+                buf[idx + 3] = (out_a * 255.0).round() as u8;
             }
         }
     }
@@ -81,26 +132,97 @@ pub fn render_badge_icon_bgra(letter: char) -> [u8; ICON_SIZE * ICON_SIZE * 4] {
     buf
 }
 
-fn is_pixel_in_v(x: usize, y: usize) -> bool {
-    if !(7..=24).contains(&y) {
-        return false;
+fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let abx = bx - ax;
+    let aby = by - ay;
+    let apx = px - ax;
+    let apy = py - ay;
+    let ab_len_sq = abx * abx + aby * aby;
+    if ab_len_sq <= f32::EPSILON {
+        return (apx * apx + apy * apy).sqrt();
     }
-    let t = (y - 7) as f32 / 17.0; // 0.0 at top, 1.0 at bottom
-    let left_cx = 8.5 + t * 7.5;
-    let right_cx = 23.5 - t * 7.5;
-    let xf = x as f32 + 0.5;
-    (xf - left_cx).abs() <= 2.1 || (xf - right_cx).abs() <= 2.1
+    let t = ((apx * abx + apy * aby) / ab_len_sq).clamp(0.0, 1.0);
+    let cx = ax + t * abx;
+    let cy = ay + t * aby;
+    let dx = px - cx;
+    let dy = py - cy;
+    (dx * dx + dy * dy).sqrt()
 }
 
-fn is_pixel_in_e(x: usize, y: usize) -> bool {
-    if !(7..=24).contains(&y) || !(9..=22).contains(&x) {
+fn is_point_in_glyph(u: f32, v: f32, is_v: bool) -> bool {
+    if !(0.10..=0.90).contains(&v) || !(0.05..=0.95).contains(&u) {
         return false;
     }
-    let vertical_stem = (9..=12).contains(&x);
-    let top_bar = (7..=10).contains(&y);
-    let mid_bar = (14..=17).contains(&y) && x <= 20;
-    let bot_bar = (21..=24).contains(&y);
-    vertical_stem || top_bar || mid_bar || bot_bar
+    if is_v {
+        // Bold balanced uppercase 'V' with crisp flat top/bottom trim.
+        if !(0.12..=0.88).contains(&v) {
+            return false;
+        }
+        let d_left = dist_to_segment(u, v, 0.16, 0.12, 0.50, 0.85);
+        let d_right = dist_to_segment(u, v, 0.84, 0.12, 0.50, 0.85);
+        d_left.min(d_right) <= 0.095
+    } else {
+        // Bold balanced uppercase 'E'.
+        let stem = (0.19..=0.37).contains(&u) && (0.12..=0.88).contains(&v);
+        let top_bar = (0.19..=0.82).contains(&u) && (0.12..=0.28).contains(&v);
+        let mid_bar = (0.19..=0.73).contains(&u) && (0.42..=0.58).contains(&v);
+        let bot_bar = (0.19..=0.82).contains(&u) && (0.72..=0.88).contains(&v);
+        stem || top_bar || mid_bar || bot_bar
+    }
+}
+
+fn is_point_in_rounded_square(u: f32, v: f32) -> bool {
+    let half = 0.44f32;
+    let radius = 0.18f32;
+    let px = (u - 0.5).abs() - (half - radius);
+    let py = (v - 0.5).abs() - (half - radius);
+    let outside = (px.max(0.0).powi(2) + py.max(0.0).powi(2)).sqrt();
+    let inside = px.max(py).min(0.0);
+    outside + inside <= radius
+}
+
+/// Detects whether Windows Taskbar uses a light theme (`SystemUsesLightTheme == 1`).
+#[cfg(windows)]
+pub fn is_system_light_theme() -> bool {
+    use crate::win32::os::{DWORD, HKEY, RegCloseKey, RegOpenKeyExW, RegQueryValueExW};
+    use crate::win32::{ERROR_SUCCESS, HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_DWORD, to_wide_null};
+
+    let subkey = to_wide_null(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let value_name = to_wide_null("SystemUsesLightTheme");
+
+    // SAFETY: Valid NUL-terminated UTF-16 slices and properly closed registry handle.
+    unsafe {
+        let mut hkey: HKEY = 0;
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut hkey,
+        ) != ERROR_SUCCESS
+            || hkey == 0
+        {
+            return false;
+        }
+        let mut val_type: DWORD = 0;
+        let mut data: DWORD = 0;
+        let mut size = core::mem::size_of::<DWORD>() as DWORD;
+        let qrc = RegQueryValueExW(
+            hkey,
+            value_name.as_ptr(),
+            core::ptr::null_mut(),
+            &mut val_type,
+            (&mut data as *mut DWORD) as *mut u8,
+            &mut size,
+        );
+        let _ = RegCloseKey(hkey);
+        qrc == ERROR_SUCCESS && val_type == REG_DWORD && data == 1
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_system_light_theme() -> bool {
+    false
 }
 
 // -----------------------------------------------------------------------------
@@ -114,6 +236,7 @@ pub mod os {
     use vietkey_core::{InputMethod, ToneStyle};
 
     use super::*;
+    use crate::config::IconStyle;
     use crate::hook::global_state;
     use crate::win32::os::*;
     use crate::win32::*;
@@ -124,6 +247,8 @@ pub mod os {
     struct TrayIcons {
         icon_v: HICON,
         icon_e: HICON,
+        style: IconStyle,
+        light_taskbar: bool,
     }
 
     static TRAY_STATE: OnceLock<Mutex<TrayIcons>> = OnceLock::new();
@@ -170,9 +295,25 @@ pub mod os {
                 return Err(GetLastError());
             }
 
-            let icon_v = create_hicon_from_bgra(&render_badge_icon_bgra('V'));
-            let icon_e = create_hicon_from_bgra(&render_badge_icon_bgra('E'));
-            let _ = TRAY_STATE.set(Mutex::new(TrayIcons { icon_v, icon_e }));
+            let init_style = global_state()
+                .and_then(|m| m.lock().ok())
+                .map(|s| s.config.icon_style)
+                .unwrap_or_default();
+            let light_taskbar = is_system_light_theme();
+            let icon_v = create_hicon_from_bgra(
+                &render_icon_bgra('V', init_style, light_taskbar, ICON_SIZE),
+                ICON_SIZE,
+            );
+            let icon_e = create_hicon_from_bgra(
+                &render_icon_bgra('E', init_style, light_taskbar, ICON_SIZE),
+                ICON_SIZE,
+            );
+            let _ = TRAY_STATE.set(Mutex::new(TrayIcons {
+                icon_v,
+                icon_e,
+                style: init_style,
+                light_taskbar,
+            }));
 
             if let Some(mutex) = global_state()
                 && let Ok(mut state) = mutex.lock()
@@ -240,13 +381,13 @@ pub mod os {
         }
     }
 
-    fn create_hicon_from_bgra(pixels: &[u8; ICON_SIZE * ICON_SIZE * 4]) -> HICON {
+    fn create_hicon_from_bgra(pixels: &[u8], size: usize) -> HICON {
         let bmi = BITMAPINFO {
             bmi_header: BITMAPINFOHEADER {
                 bi_size: core::mem::size_of::<BITMAPINFOHEADER>() as DWORD,
-                bi_width: ICON_SIZE as i32,
+                bi_width: size as i32,
                 // Negative height indicates top-down DIB.
-                bi_height: -(ICON_SIZE as i32),
+                bi_height: -(size as i32),
                 bi_planes: 1,
                 bi_bit_count: 32,
                 bi_compression: BI_RGB,
@@ -259,7 +400,7 @@ pub mod os {
             bmi_colors: [RGBQUAD::default()],
         };
 
-        // SAFETY: `CreateDIBSection` allocates a `32 * 32 * 4` pixel buffer owned by `hbm_color`;
+        // SAFETY: `CreateDIBSection` allocates a `size * size * 4` pixel buffer owned by `hbm_color`;
         // both temporary GDI bitmaps are deleted after `CreateIconIndirect` clones them.
         unsafe {
             let mut bits: *mut c_void = core::ptr::null_mut();
@@ -272,10 +413,12 @@ pub mod os {
             }
             core::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u8, pixels.len());
 
-            let mask = [0u8; ICON_SIZE * ICON_SIZE / 8];
+            // 1-bpp AND mask (DWORD-aligned row stride per Win32 spec).
+            let mask_stride = size.div_ceil(32) * 4;
+            let mask = vec![0u8; mask_stride * size];
             let hbm_mask = CreateBitmap(
-                ICON_SIZE as i32,
-                ICON_SIZE as i32,
+                size as i32,
+                size as i32,
                 1,
                 1,
                 mask.as_ptr() as *const c_void,
@@ -297,21 +440,46 @@ pub mod os {
     }
 
     fn add_or_update_tray_icon(hwnd: HWND, add: bool) {
-        let (enabled, method, tone_style) = match global_state() {
+        let (enabled, method, tone_style, icon_style) = match global_state() {
             Some(m) => match m.lock() {
                 Ok(s) => (
                     s.config.core.enabled,
                     s.config.core.input_method,
                     s.config.core.tone_style,
+                    s.config.icon_style,
                 ),
                 Err(_) => return,
             },
             None => return,
         };
 
+        let light_taskbar = is_system_light_theme();
         let icon = match TRAY_STATE.get() {
             Some(m) => match m.lock() {
-                Ok(icons) => {
+                Ok(mut icons) => {
+                    if icons.style != icon_style || icons.light_taskbar != light_taskbar {
+                        let new_v = create_hicon_from_bgra(
+                            &render_icon_bgra('V', icon_style, light_taskbar, ICON_SIZE),
+                            ICON_SIZE,
+                        );
+                        let new_e = create_hicon_from_bgra(
+                            &render_icon_bgra('E', icon_style, light_taskbar, ICON_SIZE),
+                            ICON_SIZE,
+                        );
+                        // SAFETY: Old icons are replaced and freed exactly once.
+                        unsafe {
+                            if icons.icon_v != 0 {
+                                let _ = DestroyIcon(icons.icon_v);
+                            }
+                            if icons.icon_e != 0 {
+                                let _ = DestroyIcon(icons.icon_e);
+                            }
+                        }
+                        icons.icon_v = new_v;
+                        icons.icon_e = new_e;
+                        icons.style = icon_style;
+                        icons.light_taskbar = light_taskbar;
+                    }
                     if enabled {
                         icons.icon_v
                     } else {
@@ -620,7 +788,7 @@ pub mod os {
         l_param: LPARAM,
     ) -> LRESULT {
         match msg {
-            WM_APP_UPDATE_TRAY => {
+            WM_APP_UPDATE_TRAY | WM_SETTINGCHANGE => {
                 add_or_update_tray_icon(hwnd, false);
                 0
             }

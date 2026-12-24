@@ -157,6 +157,8 @@ pub const KEY_SET_VALUE: u32 = 0x0002;
 pub const KEY_READ: u32 = 0x20019;
 pub const KEY_WRITE: u32 = 0x20006;
 pub const REG_SZ: u32 = 1;
+pub const REG_DWORD: u32 = 4;
+pub const WM_SETTINGCHANGE: u32 = 0x001A;
 pub const ERROR_SUCCESS: i32 = 0;
 pub const ERROR_FILE_NOT_FOUND: i32 = 2;
 

@@ -1,0 +1,39 @@
+#pragma code_page(65001)
+
+#include "version.h"
+
+// Application icon (generated cleanly into OUT_DIR by build.rs)
+1 ICON "vietkey.ico"
+
+// Embedded Windows 11 manifest (RT_MANIFEST = 24)
+1 24 "app.manifest"
+
+// Version metadata (reduces AV false positives per Binary Hygiene guidelines)
+1 VERSIONINFO
+FILEVERSION     APP_VER_COMMA
+PRODUCTVERSION  APP_VER_COMMA
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          0x00040004L
+FILETYPE        0x00000001L
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "VietKey-RS Contributors"
+            VALUE "FileDescription",  "VietKey - Lightweight Vietnamese IME in Rust"
+            VALUE "FileVersion",      APP_VER_STR
+            VALUE "InternalName",     "VietKey"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 VietKey-RS Contributors (GPL-3.0)"
+            VALUE "OriginalFilename", "VietKey.exe"
+            VALUE "ProductName",      "VietKey"
+            VALUE "ProductVersion",   APP_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
