@@ -45,7 +45,7 @@ pub mod os {
         }
 
         let class_wide = to_wide_null(BADGE_CLASS_NAME);
-        let title_wide = to_wide_null("VietKey-RS Badge");
+        let title_wide = to_wide_null("VietKey by FadeX Badge");
 
         // SAFETY: Registers a lightweight layered, click-through, non-activating popup window.
         unsafe {

@@ -38,9 +38,15 @@ pub const IDC_EDIT_EXCLUDE: usize = 2031;
 pub const IDC_BTN_ADD_EXCLUDE: usize = 2032;
 pub const IDC_BTN_DEL_EXCLUDE: usize = 2033;
 
+pub const BRAND_NAME: &str = "VietKey by FadeX";
+pub const GITHUB_URL: &str = "https://github.com/toilabaothien19-web/VietKey";
+pub const WEBSITE_URL: &str = "https://fadex.vn";
+
 pub const IDC_BTN_SAVE: usize = 2040;
 pub const IDC_BTN_CLOSE: usize = 2041;
 pub const IDC_LBL_STATUS: usize = 2042;
+pub const IDC_BTN_OPEN_GITHUB: usize = 2043;
+pub const IDC_BTN_OPEN_WEBSITE: usize = 2044;
 
 /// Scales a logical 96-DPI pixel coordinate to the window's active DPI.
 #[inline]
@@ -69,7 +75,7 @@ pub mod os {
 
     const SETTINGS_CLASS_NAME: &str = "VietKeyRSSettingsWindow";
     const WIN_W: i32 = 480;
-    const WIN_H: i32 = 752;
+    const WIN_H: i32 = 790;
 
     static SETTINGS_HWND: AtomicIsize = AtomicIsize::new(0);
     static SETTINGS_HANDLES: OnceLock<Mutex<Controls>> = OnceLock::new();
@@ -122,7 +128,7 @@ pub mod os {
         }
 
         let class_wide = to_wide_null(SETTINGS_CLASS_NAME);
-        let title_wide = to_wide_null("Cài đặt VietKey-RS");
+        let title_wide = to_wide_null(BRAND_NAME);
 
         // SAFETY: Class registration and window creation use valid NUL-terminated UTF-16 strings.
         unsafe {
@@ -443,6 +449,20 @@ pub mod os {
             376, 666, 72, 30, IDC_BTN_CLOSE, dpi,
         );
 
+        // Footer: branding & external links
+        let _ = create_child(
+            hwnd, hinst, font, "STATIC", BRAND_NAME, 0, 0,
+            16, 710, 240, 20, 0, dpi,
+        );
+        let _ = create_child(
+            hwnd, hinst, font, "BUTTON", "GitHub", 0, BS_PUSHBUTTON | WS_TABSTOP,
+            278, 706, 80, 26, IDC_BTN_OPEN_GITHUB, dpi,
+        );
+        let _ = create_child(
+            hwnd, hinst, font, "BUTTON", "fadex.vn", 0, BS_PUSHBUTTON | WS_TABSTOP,
+            366, 706, 82, 26, IDC_BTN_OPEN_WEBSITE, dpi,
+        );
+
         if let Some(m) = SETTINGS_HANDLES.get() {
             if let Ok(mut guard) = m.lock() {
                 *guard = c;
@@ -701,6 +721,22 @@ pub mod os {
         }
     }
 
+    fn open_url_in_browser(url: &str) {
+        let op = to_wide_null("open");
+        let target = to_wide_null(url);
+        // SAFETY: Valid NUL-terminated UTF-16 strings passed to `ShellExecuteW`.
+        unsafe {
+            let _ = ShellExecuteW(
+                0,
+                op.as_ptr(),
+                target.as_ptr(),
+                core::ptr::null(),
+                core::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
     fn handle_command(hwnd: HWND, id: usize) {
         let Some(handles_m) = SETTINGS_HANDLES.get() else {
             return;
@@ -768,6 +804,8 @@ pub mod os {
                     }
                 }
             }
+            IDC_BTN_OPEN_GITHUB => open_url_in_browser(GITHUB_URL),
+            IDC_BTN_OPEN_WEBSITE => open_url_in_browser(WEBSITE_URL),
             _ => {}
         }
     }
