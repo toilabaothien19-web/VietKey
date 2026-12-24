@@ -65,7 +65,7 @@ fn main() {
             "Phát hiện bộ gõ khác đang chạy ({}). Hãy tắt bớt để tránh xung đột phím.",
             conflicts.join(", ")
         );
-        tray::os::show_balloon(tray_hwnd, "VietKey by FadeX - Cảnh báo xung đột", &msg, true);
+        tray::os::show_balloon(tray_hwnd, "VietKey - Cảnh báo xung đột", &msg, true);
     }
 
     let _ = float_badge::os::create_float_badge();

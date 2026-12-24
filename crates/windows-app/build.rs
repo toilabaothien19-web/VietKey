@@ -189,6 +189,7 @@ fn build_ico_dib(size: usize) -> Vec<u8> {
     const SAMPLES: usize = 4;
     let inv_size = 1.0 / size as f32;
     let inv_samples = 1.0 / (SAMPLES * SAMPLES) as f32;
+    let stroke_width = (1.55 / size as f32).clamp(0.048, 0.068);
 
     for row in (0..size).rev() {
         for col in 0..size {
@@ -197,7 +198,8 @@ fn build_ico_dib(size: usize) -> Vec<u8> {
                 for sx in 0..SAMPLES {
                     let u = (col as f32 + (sx as f32 + 0.5) / SAMPLES as f32) * inv_size;
                     let v = (row as f32 + (sy as f32 + 0.5) / SAMPLES as f32) * inv_size;
-                    if is_point_in_v(u, v) {
+                    let sd = polygon_sdf(u, v, &V_VERTS);
+                    if sd <= 0.0 && sd >= -stroke_width {
                         cov += 1.0;
                     }
                 }
@@ -205,7 +207,7 @@ fn build_ico_dib(size: usize) -> Vec<u8> {
             let alpha = (cov * inv_samples).clamp(0.0, 1.0);
             if alpha > 0.0 {
                 let a = (alpha * 255.0).round() as u8;
-                // Pure white #FFFFFF glyph with smooth anti-aliased alpha.
+                // Pure white #FFFFFF hollow glyph with smooth anti-aliased alpha.
                 dib.extend_from_slice(&[255, 255, 255, a]);
             } else {
                 dib.extend_from_slice(&[0, 0, 0, 0]);
@@ -218,26 +220,51 @@ fn build_ico_dib(size: usize) -> Vec<u8> {
     dib
 }
 
-fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let abx = bx - ax;
-    let aby = by - ay;
-    let apx = px - ax;
-    let apy = py - ay;
-    let ab_len_sq = abx * abx + aby * aby;
-    if ab_len_sq <= f32::EPSILON {
-        return (apx * apx + apy * apy).sqrt();
-    }
-    let t = ((apx * abx + apy * aby) / ab_len_sq).clamp(0.0, 1.0);
-    let dx = px - (ax + t * abx);
-    let dy = py - (ay + t * aby);
-    (dx * dx + dy * dy).sqrt()
-}
+const V_VERTS: [(f32, f32); 7] = [
+    (0.09, 0.12),
+    (0.29, 0.12),
+    (0.50, 0.62),
+    (0.71, 0.12),
+    (0.91, 0.12),
+    (0.61, 0.88),
+    (0.39, 0.88),
+];
 
-fn is_point_in_v(u: f32, v: f32) -> bool {
-    if !(0.12..=0.88).contains(&v) || !(0.05..=0.95).contains(&u) {
-        return false;
+fn polygon_sdf(px: f32, py: f32, verts: &[(f32, f32)]) -> f32 {
+    if verts.is_empty() {
+        return f32::INFINITY;
     }
-    let d_left = dist_to_segment(u, v, 0.16, 0.12, 0.50, 0.85);
-    let d_right = dist_to_segment(u, v, 0.84, 0.12, 0.50, 0.85);
-    d_left.min(d_right) <= 0.095
+    let mut min_dist_sq = f32::INFINITY;
+    let mut inside = false;
+    let mut j = verts.len() - 1;
+
+    for (i, &(ax, ay)) in verts.iter().enumerate() {
+        let (bx, by) = verts[j];
+        let ex = bx - ax;
+        let ey = by - ay;
+        let wx = px - ax;
+        let wy = py - ay;
+        let e_len_sq = ex * ex + ey * ey;
+        let t = if e_len_sq <= f32::EPSILON {
+            0.0
+        } else {
+            ((wx * ex + wy * ey) / e_len_sq).clamp(0.0, 1.0)
+        };
+        let dx = wx - ex * t;
+        let dy = wy - ey * t;
+        let d_sq = dx * dx + dy * dy;
+        if d_sq < min_dist_sq {
+            min_dist_sq = d_sq;
+        }
+        if (ay > py) != (by > py) {
+            let x_cross = ax + (py - ay) * ex / ey;
+            if px < x_cross {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+
+    let dist = min_dist_sq.sqrt();
+    if inside { -dist } else { dist }
 }

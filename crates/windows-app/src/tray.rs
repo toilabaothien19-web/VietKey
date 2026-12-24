@@ -1,4 +1,4 @@
-//! System tray icon generator (EVKey minimalist transparent `V`/`E` + classic badge)
+//! System tray icon generator (minimalist hollow/solid SDF `V`/`E` + classic badge)
 //! and Win32 tray menu with automatic Windows Taskbar Light/Dark theme detection.
 
 #![allow(dead_code)]
@@ -32,6 +32,33 @@ pub const IDM_CLIP_STRIP: usize = 1033;
 pub const IDM_CLIP_RECOVER: usize = 1034;
 pub const IDM_EXIT: usize = 1099;
 
+/// Bold balanced uppercase `'V'` polygon vertices in normalized `[0, 1]` space.
+const V_VERTS: [(f32, f32); 7] = [
+    (0.09, 0.12),
+    (0.29, 0.12),
+    (0.50, 0.62),
+    (0.71, 0.12),
+    (0.91, 0.12),
+    (0.61, 0.88),
+    (0.39, 0.88),
+];
+
+/// Bold balanced uppercase `'E'` polygon vertices in normalized `[0, 1]` space.
+const E_VERTS: [(f32, f32); 12] = [
+    (0.16, 0.10),
+    (0.84, 0.10),
+    (0.84, 0.29),
+    (0.37, 0.29),
+    (0.37, 0.41),
+    (0.75, 0.41),
+    (0.75, 0.59),
+    (0.37, 0.59),
+    (0.37, 0.71),
+    (0.84, 0.71),
+    (0.84, 0.90),
+    (0.16, 0.90),
+];
+
 /// Builds the System Tray tooltip string (always well within Win32's 128 UTF-16 char limit).
 pub fn format_tray_tooltip(
     enabled: bool,
@@ -50,20 +77,20 @@ pub fn format_tray_tooltip(
     if enabled {
         format!(
             "{} [V] - {mode_label} ({tone_label})",
-            crate::settings_ui::BRAND_NAME
+            crate::settings_ui::APP_NAME
         )
     } else {
         format!(
             "{} [E] - Tiếng Anh ({mode_label})",
-            crate::settings_ui::BRAND_NAME
+            crate::settings_ui::APP_NAME
         )
     }
 }
 
-/// Renders a crisp 32x32 BGRA icon using the default EVKey minimalist style
-/// (transparent background, pure white `'V'` or `'E'`).
+/// Renders a crisp 32x32 BGRA icon using the default minimalist hollow style
+/// (transparent background, pure white outlined `'V'` or `'E'`).
 pub fn render_badge_icon_bgra(letter: char) -> [u8; ICON_SIZE * ICON_SIZE * 4] {
-    let vec = render_icon_bgra(letter, IconStyle::LightText, false, ICON_SIZE);
+    let vec = render_icon_bgra(letter, IconStyle::Hollow, false, ICON_SIZE);
     let mut out = [0u8; ICON_SIZE * ICON_SIZE * 4];
     let n = out.len().min(vec.len());
     out[..n].copy_from_slice(&vec[..n]);
@@ -71,7 +98,7 @@ pub fn render_badge_icon_bgra(letter: char) -> [u8; ICON_SIZE * ICON_SIZE * 4] {
 }
 
 /// Renders an anti-aliased `size x size` BGRA icon (premultiplied alpha) using 4x4 supersampling
-/// over normalized SDF geometry so both `16x16` and `32x32` look razor-sharp.
+/// over exact polygon SDF geometry so both `16x16` and `32x32` look razor-sharp.
 pub fn render_icon_bgra(
     letter: char,
     style: IconStyle,
@@ -85,17 +112,21 @@ pub fn render_icon_bgra(
 
     let is_v = letter.eq_ignore_ascii_case(&'V');
     let use_badge = style == IconStyle::ClassicBadge;
-    let use_dark_text = style == IconStyle::Auto && light_taskbar;
+    let use_hollow = style == IconStyle::Hollow;
+    let use_dark_text = !use_badge && light_taskbar;
 
     // Foreground color (B, G, R)
     let (fg_b, fg_g, fg_r) = if use_dark_text {
         (17u8, 17u8, 17u8) // #111111 for light Taskbar
     } else {
-        (255u8, 255u8, 255u8) // #FFFFFF pure white (EVKey style / dark Taskbar)
+        (255u8, 255u8, 255u8) // #FFFFFF pure white for dark Taskbar / classic badge
     };
 
     // Classic badge background color (B, G, R): Red #D92D20 (V), Blue #2563EB (E).
     let (bg_b, bg_g, bg_r) = if is_v { (32u8, 45u8, 217u8) } else { (235u8, 99u8, 37u8) };
+
+    let verts: &[(f32, f32)] = if is_v { &V_VERTS } else { &E_VERTS };
+    let stroke_width = (1.55 / size as f32).clamp(0.048, 0.068);
 
     const SAMPLES: usize = 4;
     let inv_size = 1.0 / size as f32;
@@ -111,13 +142,17 @@ pub fn render_icon_bgra(
                     let u = (x as f32 + (sx as f32 + 0.5) / SAMPLES as f32) * inv_size;
                     let v = (y as f32 + (sy as f32 + 0.5) / SAMPLES as f32) * inv_size;
 
-                    let inside_glyph = if use_badge {
+                    let (gu, gv) = if use_badge {
                         // Slightly inset glyph when framed inside the rounded square badge.
-                        let gu = (u - 0.5) / 0.72 + 0.5;
-                        let gv = (v - 0.5) / 0.72 + 0.5;
-                        is_point_in_glyph(gu, gv, is_v)
+                        ((u - 0.5) / 0.72 + 0.5, (v - 0.5) / 0.72 + 0.5)
                     } else {
-                        is_point_in_glyph(u, v, is_v)
+                        (u, v)
+                    };
+                    let sd = polygon_sdf(gu, gv, verts);
+                    let inside_glyph = if use_hollow {
+                        sd <= 0.0 && sd >= -stroke_width
+                    } else {
+                        sd <= 0.0
                     };
 
                     if inside_glyph {
@@ -160,43 +195,46 @@ pub fn render_icon_bgra(
     buf
 }
 
-fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let abx = bx - ax;
-    let aby = by - ay;
-    let apx = px - ax;
-    let apy = py - ay;
-    let ab_len_sq = abx * abx + aby * aby;
-    if ab_len_sq <= f32::EPSILON {
-        return (apx * apx + apy * apy).sqrt();
+/// Exact 2D signed distance to a closed polygon (`< 0` inside, `> 0` outside).
+/// Zero heap allocations and safe against division by zero.
+fn polygon_sdf(px: f32, py: f32, verts: &[(f32, f32)]) -> f32 {
+    if verts.is_empty() {
+        return f32::INFINITY;
     }
-    let t = ((apx * abx + apy * aby) / ab_len_sq).clamp(0.0, 1.0);
-    let cx = ax + t * abx;
-    let cy = ay + t * aby;
-    let dx = px - cx;
-    let dy = py - cy;
-    (dx * dx + dy * dy).sqrt()
-}
+    let mut min_dist_sq = f32::INFINITY;
+    let mut inside = false;
+    let mut j = verts.len() - 1;
 
-fn is_point_in_glyph(u: f32, v: f32, is_v: bool) -> bool {
-    if !(0.10..=0.90).contains(&v) || !(0.05..=0.95).contains(&u) {
-        return false;
-    }
-    if is_v {
-        // Bold balanced uppercase 'V' with crisp flat top/bottom trim.
-        if !(0.12..=0.88).contains(&v) {
-            return false;
+    for (i, &(ax, ay)) in verts.iter().enumerate() {
+        let (bx, by) = verts[j];
+        let ex = bx - ax;
+        let ey = by - ay;
+        let wx = px - ax;
+        let wy = py - ay;
+        let e_len_sq = ex * ex + ey * ey;
+        let t = if e_len_sq <= f32::EPSILON {
+            0.0
+        } else {
+            ((wx * ex + wy * ey) / e_len_sq).clamp(0.0, 1.0)
+        };
+        let dx = wx - ex * t;
+        let dy = wy - ey * t;
+        let d_sq = dx * dx + dy * dy;
+        if d_sq < min_dist_sq {
+            min_dist_sq = d_sq;
         }
-        let d_left = dist_to_segment(u, v, 0.16, 0.12, 0.50, 0.85);
-        let d_right = dist_to_segment(u, v, 0.84, 0.12, 0.50, 0.85);
-        d_left.min(d_right) <= 0.095
-    } else {
-        // Bold balanced uppercase 'E'.
-        let stem = (0.19..=0.37).contains(&u) && (0.12..=0.88).contains(&v);
-        let top_bar = (0.19..=0.82).contains(&u) && (0.12..=0.28).contains(&v);
-        let mid_bar = (0.19..=0.73).contains(&u) && (0.42..=0.58).contains(&v);
-        let bot_bar = (0.19..=0.82).contains(&u) && (0.72..=0.88).contains(&v);
-        stem || top_bar || mid_bar || bot_bar
+        // Strict inequality guarantees `by != ay` when dividing.
+        if (ay > py) != (by > py) {
+            let x_cross = ax + (py - ay) * ex / ey;
+            if px < x_cross {
+                inside = !inside;
+            }
+        }
+        j = i;
     }
+
+    let dist = min_dist_sq.sqrt();
+    if inside { -dist } else { dist }
 }
 
 fn is_point_in_rounded_square(u: f32, v: f32) -> bool {
@@ -209,14 +247,13 @@ fn is_point_in_rounded_square(u: f32, v: f32) -> bool {
     outside + inside <= radius
 }
 
-/// Detects whether Windows Taskbar uses a light theme (`SystemUsesLightTheme == 1`).
 #[cfg(windows)]
-pub fn is_system_light_theme() -> bool {
+fn read_personalize_dword(value_name: &str) -> bool {
     use crate::win32::os::{DWORD, HKEY, RegCloseKey, RegOpenKeyExW, RegQueryValueExW};
     use crate::win32::{ERROR_SUCCESS, HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_DWORD, to_wide_null};
 
     let subkey = to_wide_null(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let value_name = to_wide_null("SystemUsesLightTheme");
+    let value_w = to_wide_null(value_name);
 
     // SAFETY: Valid NUL-terminated UTF-16 slices and properly closed registry handle.
     unsafe {
@@ -237,7 +274,7 @@ pub fn is_system_light_theme() -> bool {
         let mut size = core::mem::size_of::<DWORD>() as DWORD;
         let qrc = RegQueryValueExW(
             hkey,
-            value_name.as_ptr(),
+            value_w.as_ptr(),
             core::ptr::null_mut(),
             &mut val_type,
             (&mut data as *mut DWORD) as *mut u8,
@@ -248,8 +285,25 @@ pub fn is_system_light_theme() -> bool {
     }
 }
 
+/// Detects whether Windows Taskbar uses a light theme (`SystemUsesLightTheme == 1`).
+#[cfg(windows)]
+pub fn is_system_light_theme() -> bool {
+    read_personalize_dword("SystemUsesLightTheme")
+}
+
 #[cfg(not(windows))]
 pub fn is_system_light_theme() -> bool {
+    false
+}
+
+/// Detects whether Windows apps use a light theme (`AppsUseLightTheme == 1`).
+#[cfg(windows)]
+pub fn is_apps_light_theme() -> bool {
+    read_personalize_dword("AppsUseLightTheme")
+}
+
+#[cfg(not(windows))]
+pub fn is_apps_light_theme() -> bool {
     false
 }
 
@@ -284,7 +338,7 @@ pub mod os {
     /// Creates the hidden tray owner window, registers the tray icon, and stores `hwnd`.
     pub fn create_tray() -> Result<HWND, u32> {
         let class_wide = to_wide_null(TRAY_CLASS_NAME);
-        let title_wide = to_wide_null(crate::settings_ui::BRAND_NAME);
+        let title_wide = to_wide_null(crate::settings_ui::APP_NAME);
 
         // SAFETY: All pointers remain valid for the duration of the Win32 calls.
         unsafe {
@@ -409,7 +463,7 @@ pub mod os {
         }
     }
 
-    fn create_hicon_from_bgra(pixels: &[u8], size: usize) -> HICON {
+    pub(crate) fn create_hicon_from_bgra(pixels: &[u8], size: usize) -> HICON {
         let bmi = BITMAPINFO {
             bmi_header: BITMAPINFOHEADER {
                 bi_size: core::mem::size_of::<BITMAPINFOHEADER>() as DWORD,
@@ -653,7 +707,7 @@ pub mod os {
                 add_item(menu, check(excluded), IDM_TOGGLE_EXCLUDE_LAST_APP, &label);
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
-            add_item(menu, MF_STRING, IDM_EXIT, "Thoát VietKey by FadeX");
+            add_item(menu, MF_STRING, IDM_EXIT, "Thoát VietKey");
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -682,14 +736,14 @@ pub mod os {
         if crate::clipboard::os::convert_clipboard(action, method, tone_style) {
             show_balloon(
                 hwnd,
-                crate::settings_ui::BRAND_NAME,
+                crate::settings_ui::APP_NAME,
                 &format!("Đã chuyển Clipboard: {label}"),
                 false,
             );
         } else {
             show_balloon(
                 hwnd,
-                crate::settings_ui::BRAND_NAME,
+                crate::settings_ui::APP_NAME,
                 "Clipboard trống hoặc không chứa văn bản.",
                 true,
             );

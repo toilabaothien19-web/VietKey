@@ -61,11 +61,11 @@ impl FloatBadgeMode {
 /// System tray & float badge icon visual style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IconStyle {
-    /// Follow Windows Taskbar theme: white text on dark taskbar, dark text on light taskbar.
+    /// Hollow/outlined minimalist glyph on transparent background (auto dark/light by Taskbar).
     #[default]
-    Auto,
-    /// EVKey minimalist style: pure white letter on transparent background.
-    LightText,
+    Hollow,
+    /// Solid filled minimalist glyph on transparent background (auto dark/light by Taskbar).
+    Solid,
     /// Classic colored rounded badge (red `V` / blue `E`) with white letter.
     ClassicBadge,
 }
@@ -73,17 +73,44 @@ pub enum IconStyle {
 impl IconStyle {
     pub const fn as_str(self) -> &'static str {
         match self {
-            IconStyle::Auto => "auto",
-            IconStyle::LightText => "white",
+            IconStyle::Hollow => "hollow",
+            IconStyle::Solid => "solid",
             IconStyle::ClassicBadge => "classic",
         }
     }
 
     pub fn from_ini(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
-            "white" | "light" | "light_text" | "evkey" => IconStyle::LightText,
+            "solid" | "white" | "light" | "light_text" => IconStyle::Solid,
             "classic" | "badge" | "colored" => IconStyle::ClassicBadge,
-            _ => IconStyle::Auto,
+            _ => IconStyle::Hollow,
+        }
+    }
+}
+
+/// Settings window color theme mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    Light,
+    Auto,
+}
+
+impl ThemeMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ThemeMode::Dark => "dark",
+            ThemeMode::Light => "light",
+            ThemeMode::Auto => "auto",
+        }
+    }
+
+    pub fn from_ini(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "light" => ThemeMode::Light,
+            "auto" | "system" => ThemeMode::Auto,
+            _ => ThemeMode::Dark,
         }
     }
 }
@@ -92,7 +119,7 @@ impl IconStyle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
     pub core: Config,
-    /// Enable EVKey-style U+200B workaround for Chromium/Firefox/Excel autocomplete.
+    /// Enable U+200B workaround for Chromium/Firefox/Excel autocomplete.
     pub fix_browser_autosuggest: bool,
     /// Enable macro / text expansion from `macros.txt`.
     pub macro_enabled: bool,
@@ -108,6 +135,8 @@ pub struct AppConfig {
     pub float_badge: FloatBadgeMode,
     /// Tray / badge icon visual style.
     pub icon_style: IconStyle,
+    /// Settings window color theme.
+    pub ui_theme: ThemeMode,
     /// Global shortcut for toggling V/E.
     pub toggle_hotkey: ToggleHotkey,
     /// Lowercase `.exe` basenames where Vietnamese processing is bypassed.
@@ -127,7 +156,8 @@ impl Default for AppConfig {
             game_friendly_telex: true,
             esc_restore_raw: true,
             float_badge: FloatBadgeMode::FullscreenOnly,
-            icon_style: IconStyle::Auto,
+            icon_style: IconStyle::Hollow,
+            ui_theme: ThemeMode::Dark,
             toggle_hotkey: ToggleHotkey::CtrlShift,
             excluded_apps: vec![
                 "valorant.exe".to_string(),
@@ -161,7 +191,7 @@ impl AppConfig {
             .join(",");
 
         format!(
-            "# VietKey-RS configuration\n\
+            "# VietKey configuration\n\
              enabled={}\n\
              input_method={}\n\
              tone_style={}\n\
@@ -178,6 +208,7 @@ impl AppConfig {
              esc_restore_raw={}\n\
              float_badge={}\n\
              icon_style={}\n\
+             ui_theme={}\n\
              toggle_hotkey={}\n\
              excluded_apps={}\n\
              smart_switch_map={}\n",
@@ -197,6 +228,7 @@ impl AppConfig {
             self.esc_restore_raw,
             self.float_badge.as_str(),
             self.icon_style.as_str(),
+            self.ui_theme.as_str(),
             self.toggle_hotkey.as_str(),
             excluded,
             smart_map,
@@ -259,6 +291,7 @@ impl AppConfig {
                 "esc_restore_raw" => cfg.esc_restore_raw = parse_bool(val, cfg.esc_restore_raw),
                 "float_badge" => cfg.float_badge = FloatBadgeMode::from_ini(val),
                 "icon_style" => cfg.icon_style = IconStyle::from_ini(val),
+                "ui_theme" => cfg.ui_theme = ThemeMode::from_ini(val),
                 "toggle_hotkey" => cfg.toggle_hotkey = ToggleHotkey::from_ini(val),
                 "excluded_apps" => {
                     cfg.excluded_apps = val

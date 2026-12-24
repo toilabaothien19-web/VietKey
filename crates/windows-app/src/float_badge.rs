@@ -45,7 +45,7 @@ pub mod os {
         }
 
         let class_wide = to_wide_null(BADGE_CLASS_NAME);
-        let title_wide = to_wide_null("VietKey by FadeX Badge");
+        let title_wide = to_wide_null("VietKey Badge");
 
         // SAFETY: Registers a lightweight layered, click-through, non-activating popup window.
         unsafe {
@@ -196,9 +196,9 @@ pub mod os {
                 let (enabled, icon_style) = match global_state() {
                     Some(m) => match m.try_lock() {
                         Ok(s) => (s.config.core.enabled, s.config.icon_style),
-                        Err(_) => (true, crate::config::IconStyle::Auto),
+                        Err(_) => (true, crate::config::IconStyle::Hollow),
                     },
-                    None => (true, crate::config::IconStyle::Auto),
+                    None => (true, crate::config::IconStyle::Hollow),
                 };
                 // Win32 COLORREF is 0x00BBGGRR.
                 let (bg_color, fg_color): (DWORD, DWORD) = match icon_style {
@@ -206,8 +206,7 @@ pub mod os {
                         let bg = if enabled { 0x0020_2DD9 } else { 0x00EB_6325 };
                         (bg, 0x00FF_FFFF)
                     }
-                    crate::config::IconStyle::LightText => (0x001E_1E1E, 0x00FF_FFFF),
-                    crate::config::IconStyle::Auto => {
+                    crate::config::IconStyle::Hollow | crate::config::IconStyle::Solid => {
                         if crate::tray::is_system_light_theme() {
                             (0x00F2_F2F2, 0x0011_1111)
                         } else {
