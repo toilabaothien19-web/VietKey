@@ -1,0 +1,11 @@
+[package]
+name = "windows-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Windows application shell for VietKey-RS (placeholder for Phase 1)"
+
+[dependencies]
+vietkey-core = { path = "../core" }
