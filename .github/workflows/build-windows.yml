@@ -1,0 +1,50 @@
+name: Build Windows App
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Test & Build windows-app (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --workspace --locked || cargo test --workspace
+
+      - name: Run Clippy lints
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build windows-app (release)
+        run: cargo build --release -p windows-app --target x86_64-pc-windows-msvc
+
+      - name: Print binary SHA-256 checksum
+        shell: pwsh
+        run: |
+          $exe = "target/x86_64-pc-windows-msvc/release/windows-app.exe"
+          Get-FileHash -Path $exe -Algorithm SHA256 | Format-List
+
+      - name: Upload Windows .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-app-x86_64-windows
+          path: target/x86_64-pc-windows-msvc/release/windows-app.exe
+          if-no-files-found: error
+          retention-days: 30
