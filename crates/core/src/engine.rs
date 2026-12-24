@@ -31,6 +31,8 @@ pub enum InputMethod {
     #[default]
     Telex,
     Vni,
+    /// Accepts both Telex and VNI rules simultaneously without conflicts.
+    TelexVni,
 }
 
 /// Engine runtime configuration.
@@ -38,7 +40,7 @@ pub enum InputMethod {
 pub struct Config {
     /// Master Vietnamese/English toggle (`true` = V, `false` = E).
     pub enabled: bool,
-    /// Input method (`Telex` or `Vni`).
+    /// Input method (`Telex`, `Vni`, or `TelexVni`).
     pub input_method: InputMethod,
     /// Tone placement style (`New`: `hoà, tuý`, `Old`: `hòa, túy`).
     pub tone_style: ToneStyle,
@@ -51,6 +53,10 @@ pub struct Config {
     pub free_tone: bool,
     /// In Telex, allow standalone `w` -> `ư` (e.g. `w` -> `ư`, `nhw` -> `như`).
     pub telex_w_as_u_horn: bool,
+    /// Enable UniKey/EVKey quick consonants:
+    /// initials (`f` -> `ph`, `j` -> `gi`, `w` -> `qu`) and
+    /// finals (`g` -> `ng`, `h` -> `nh`, `k` -> `ch`).
+    pub quick_consonants: bool,
 }
 
 impl Default for Config {
@@ -63,6 +69,7 @@ impl Default for Config {
             auto_restore_english: true,
             free_tone: true,
             telex_w_as_u_horn: true,
+            quick_consonants: false,
         }
     }
 }
@@ -151,6 +158,26 @@ impl ImeEngine {
         out
     }
 
+    /// Returns `true` if the active word buffer currently differs from its raw ASCII keystrokes.
+    pub fn has_active_modified_word(&self) -> bool {
+        self.config.enabled && self.len > 0 && !self.raw_mode && self.is_modified_vs_raw()
+    }
+
+    /// Reverts the active modified word back to its exact raw ASCII keystrokes and locks
+    /// further transformations until the word ends (typically bound to `Esc`).
+    pub fn restore_raw(&mut self) -> KeyAction {
+        if !self.config.enabled || self.len == 0 || self.raw_mode || !self.is_modified_vs_raw() {
+            return KeyAction::PassThrough;
+        }
+        let mut prev = ['\0'; MAX_WORD_LEN];
+        let prev_len = self.snapshot(&mut prev);
+        let mut next = ['\0'; MAX_WORD_LEN];
+        let next_len = self.raw_len;
+        next[..next_len].copy_from_slice(&self.raw[..next_len]);
+        self.restore_to_raw();
+        self.compute_diff_raw(&prev[..prev_len], &next[..next_len])
+    }
+
     /// Processes a single character keystroke and returns the minimal [`KeyAction`] diff.
     pub fn process_key(&mut self, ch: char) -> KeyAction {
         if !self.config.enabled {
@@ -160,15 +187,20 @@ impl ImeEngine {
 
         let is_word_char = match self.config.input_method {
             InputMethod::Telex => ch.is_ascii_alphabetic(),
-            InputMethod::Vni => ch.is_ascii_alphanumeric(),
+            InputMethod::Vni | InputMethod::TelexVni => ch.is_ascii_alphanumeric(),
         };
 
         if !is_word_char {
             return self.commit_with_delimiter(Some(ch));
         }
 
-        // In VNI, standalone digits when the word buffer is empty pass straight through.
-        if self.config.input_method == InputMethod::Vni && self.len == 0 && ch.is_ascii_digit() {
+        // In VNI / Telex+VNI, standalone digits when the word buffer is empty pass straight through.
+        if matches!(
+            self.config.input_method,
+            InputMethod::Vni | InputMethod::TelexVni
+        ) && self.len == 0
+            && ch.is_ascii_digit()
+        {
             return KeyAction::PassThrough;
         }
 
@@ -193,9 +225,39 @@ impl ImeEngine {
 
         self.just_undid = false;
 
-        match self.config.input_method {
-            InputMethod::Telex => self.handle_telex_char(ch),
-            InputMethod::Vni => self.handle_vni_char(ch),
+        // Double-tapping a quick initial consonant (`ff`, `jj`, `ww`) reverts cleanly to raw letters.
+        if self.config.quick_consonants
+            && self.raw_len == 2
+            && self.raw[0].eq_ignore_ascii_case(&ch)
+            && matches!(ch.to_ascii_lowercase(), 'f' | 'j' | 'w')
+        {
+            self.restore_to_raw();
+            return self.compute_diff(&prev[..prev_len], Some(ch));
+        }
+
+        // Quick initial consonants (`f` -> `ph`, `j` -> `gi`, `w` -> `qu`) and finals (`g`/`h`/`k`).
+        let handled_quick = if self.config.quick_consonants && ch.is_ascii_alphabetic() {
+            if self.len == 0 {
+                self.try_quick_initial_consonant(ch)
+            } else {
+                self.try_quick_final_consonant(ch)
+            }
+        } else {
+            false
+        };
+
+        if !handled_quick {
+            match self.config.input_method {
+                InputMethod::Telex => self.handle_telex_char(ch),
+                InputMethod::Vni => self.handle_vni_char(ch),
+                InputMethod::TelexVni => {
+                    if ch.is_ascii_digit() {
+                        self.handle_vni_char(ch);
+                    } else {
+                        self.handle_telex_char(ch);
+                    }
+                }
+            }
         }
 
         // Live phonological spellcheck: restore immediately if structurally impossible.
@@ -297,7 +359,13 @@ impl ImeEngine {
             let invalid_vn =
                 self.config.spell_check && !spellcheck::is_valid_complete(&self.letters[..self.len], parts);
             let ambiguous_en = self.config.auto_restore_english
-                && self.config.input_method == InputMethod::Telex
+                && matches!(
+                    self.config.input_method,
+                    InputMethod::Telex | InputMethod::TelexVni
+                )
+                && !(self.config.quick_consonants
+                    && self.raw_len > 0
+                    && matches!(self.raw[0], 'w' | 'W'))
                 && spellcheck::is_ambiguous_english_word(&self.raw[..self.raw_len]);
             invalid_vn || ambiguous_en
         };
@@ -669,7 +737,7 @@ impl ImeEngine {
         let parts = SyllableParts::parse(&self.letters[..self.len]);
         if parts.vowel_count() == 0 {
             self.append_plain_letter(ch);
-            if self.config.input_method == InputMethod::Vni {
+            if ch.is_ascii_digit() {
                 self.raw_mode = true;
             }
             return;
@@ -682,8 +750,8 @@ impl ImeEngine {
             self.append_plain_letter(ch);
             self.undone_mask |= undo_bit;
             self.just_undid = true;
-            // In VNI, sync raw so `a11` stays `a1`; in Telex keep raw (`buff`) so `buffer` restores both `f`s.
-            if self.config.input_method == InputMethod::Vni {
+            // For VNI digits, sync raw so `a11` stays `a1`; for Telex keep raw (`buff`) so `buffer` restores both `f`s.
+            if ch.is_ascii_digit() {
                 self.sync_raw_to_letters();
             }
         } else {
@@ -700,7 +768,7 @@ impl ImeEngine {
         // `đ` only ever occurs as the initial consonant at index 0.
         if self.len == 0 || self.letters[0].base != 'd' {
             self.append_plain_letter(ch);
-            if self.config.input_method == InputMethod::Vni {
+            if ch.is_ascii_digit() {
                 self.raw_mode = true;
             }
             return;
@@ -717,12 +785,97 @@ impl ImeEngine {
             self.append_plain_letter(ch);
             self.undone_mask |= UNDO_STROKE_D;
             self.just_undid = true;
-            if self.config.input_method == InputMethod::Vni {
+            if ch.is_ascii_digit() {
                 self.sync_raw_to_letters();
             }
         } else {
             self.letters[0].is_stroke_d = true;
         }
+    }
+
+    /// Expands quick initial consonants when starting a syllable:
+    /// `f` -> `ph`, `j` -> `gi`, `w` -> `qu` (preserving uppercase on the first letter).
+    fn try_quick_initial_consonant(&mut self, ch: char) -> bool {
+        if self.len != 0 || self.len + 2 > MAX_WORD_LEN {
+            return false;
+        }
+        let is_upper = ch.is_ascii_uppercase();
+        let pair = match ch.to_ascii_lowercase() {
+            'f' => ('p', 'h'),
+            'j' => ('g', 'i'),
+            'w' => ('q', 'u'),
+            _ => return false,
+        };
+        let first = if is_upper {
+            pair.0.to_ascii_uppercase()
+        } else {
+            pair.0
+        };
+        self.letters[0] = Letter::new(first);
+        self.letters[1] = Letter::new(pair.1);
+        self.len = 2;
+        true
+    }
+
+    /// Expands quick final consonants immediately after a vowel nucleus (when no coda exists yet):
+    /// `g` -> `ng`, `h` -> `nh`, `k` -> `ch` (only if phonologically valid for the preceding vowel).
+    fn try_quick_final_consonant(&mut self, ch: char) -> bool {
+        if self.len + 2 > MAX_WORD_LEN {
+            return false;
+        }
+        let parts = SyllableParts::parse(&self.letters[..self.len]);
+        if parts.vowel_count() == 0 || parts.vowel_end != self.len {
+            return false;
+        }
+        let Some(last_v) = self.letters.get(parts.vowel_end - 1) else {
+            return false;
+        };
+        let lower = ch.to_ascii_lowercase();
+        let pair = match lower {
+            'g' => {
+                // `ng` does not follow bare `i` or `y` in Vietnamese.
+                if matches!(last_v.base, 'i' | 'y') {
+                    return false;
+                }
+                ('n', 'g')
+            }
+            'h' | 'k' => {
+                // Palatal codas (`nh`, `ch`) only follow `a` (plain), `e`, `ê`, `i`, `y`.
+                let ok = matches!(
+                    (last_v.base, last_v.mark),
+                    ('a', VowelMark::None)
+                        | ('e', VowelMark::None | VowelMark::Circumflex)
+                        | ('i', VowelMark::None)
+                        | ('y', VowelMark::None)
+                );
+                if !ok {
+                    return false;
+                }
+                if lower == 'h' {
+                    ('n', 'h')
+                } else {
+                    ('c', 'h')
+                }
+            }
+            _ => return false,
+        };
+
+        let is_upper = ch.is_ascii_uppercase();
+        let c0 = if is_upper {
+            pair.0.to_ascii_uppercase()
+        } else {
+            pair.0
+        };
+        let c1 = if is_upper {
+            pair.1.to_ascii_uppercase()
+        } else {
+            pair.1
+        };
+        self.letters[self.len] = Letter::new(c0);
+        self.letters[self.len + 1] = Letter::new(c1);
+        self.len += 2;
+        tone::reposition_tone(&mut self.letters[..self.len], self.config.tone_style);
+        true
     }
 
     fn try_undo_horn_or_breve(

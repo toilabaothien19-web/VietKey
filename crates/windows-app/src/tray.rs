@@ -11,6 +11,7 @@ pub const WM_APP_UPDATE_TRAY: u32 = WM_APP + 2;
 pub const IDM_TOGGLE_ENABLED: usize = 1001;
 pub const IDM_MODE_TELEX: usize = 1002;
 pub const IDM_MODE_VNI: usize = 1003;
+pub const IDM_MODE_TELEX_VNI: usize = 1014;
 pub const IDM_TONE_NEW: usize = 1004;
 pub const IDM_TONE_OLD: usize = 1005;
 pub const IDM_TOGGLE_SPELLCHECK: usize = 1006;
@@ -22,6 +23,11 @@ pub const IDM_TOGGLE_MACRO_ENGLISH: usize = 1011;
 pub const IDM_RELOAD_MACROS: usize = 1012;
 pub const IDM_TOGGLE_AUTOSTART: usize = 1013;
 pub const IDM_OPEN_SETTINGS: usize = 1020;
+pub const IDM_CLIP_UPPER: usize = 1030;
+pub const IDM_CLIP_LOWER: usize = 1031;
+pub const IDM_CLIP_SENTENCE: usize = 1032;
+pub const IDM_CLIP_STRIP: usize = 1033;
+pub const IDM_CLIP_RECOVER: usize = 1034;
 pub const IDM_EXIT: usize = 1099;
 
 /// Renders a crisp 32x32 BGRA rounded badge icon (`'V'` red for Vietnamese, `'E'` blue for English).
@@ -193,6 +199,7 @@ pub mod os {
                 let _ = DestroyWindow(hwnd);
             }
         }
+        crate::float_badge::os::destroy_float_badge();
         crate::settings_ui::os::destroy_settings_window();
         if let Some(mutex) = TRAY_STATE.get()
             && let Ok(mut icons) = mutex.lock()
@@ -208,6 +215,28 @@ pub mod os {
                     icons.icon_e = 0;
                 }
             }
+        }
+    }
+
+    /// Shows a non-intrusive system tray balloon notification.
+    pub fn show_balloon(hwnd: HWND, title: &str, message: &str, is_warning: bool) {
+        if hwnd == 0 {
+            return;
+        }
+        let mut nid = NOTIFYICONDATAW {
+            h_wnd: hwnd,
+            u_id: TRAY_ICON_ID,
+            u_flags: NIF_INFO,
+            dw_info_flags: if is_warning { NIIF_WARNING } else { NIIF_INFO },
+            u_timeout_or_version: 5000,
+            ..Default::default()
+        };
+        nid.cb_size = core::mem::size_of::<NOTIFYICONDATAW>() as DWORD;
+        write_wide_fixed(&mut nid.sz_info_title, title);
+        write_wide_fixed(&mut nid.sz_info, message);
+        // SAFETY: Valid `NOTIFYICONDATAW` referencing our tray window.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 
@@ -297,6 +326,7 @@ pub mod os {
         let mode_label = match method {
             InputMethod::Telex => "Telex",
             InputMethod::Vni => "VNI",
+            InputMethod::TelexVni => "Telex+VNI",
         };
         let tone_label = match tone_style {
             ToneStyle::New => "Mới",
@@ -324,6 +354,7 @@ pub mod os {
             let op = if add { NIM_ADD } else { NIM_MODIFY };
             let _ = Shell_NotifyIconW(op, &nid);
         }
+        crate::float_badge::os::refresh_float_badge();
     }
 
     fn show_context_menu(hwnd: HWND) {
@@ -340,78 +371,95 @@ pub mod os {
         };
         let autostart_on = crate::autostart::is_autostart_enabled();
 
-        // SAFETY: Menu handle is always destroyed before returning.
+        // SAFETY: Menu handles are always destroyed before returning (submenus owned by parent).
         unsafe {
             let menu = CreatePopupMenu();
             if menu == 0 {
                 return;
             }
 
-            let add_item = |flags: UINT, id: usize, label: &str| {
+            let add_item = |target: HMENU, flags: UINT, id: usize, label: &str| {
                 let w = to_wide_null(label);
-                let _ = AppendMenuW(menu, flags, id, w.as_ptr());
+                let _ = AppendMenuW(target, flags, id, w.as_ptr());
             };
             let check = |on: bool| -> UINT {
                 MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED }
             };
 
-            add_item(MF_STRING, IDM_OPEN_SETTINGS, "Cài đặt...");
-            add_item(check(cfg.core.enabled), IDM_TOGGLE_ENABLED, "Gõ Tiếng Việt (V)");
+            add_item(menu, MF_STRING, IDM_OPEN_SETTINGS, "Cài đặt...");
+            add_item(menu, check(cfg.core.enabled), IDM_TOGGLE_ENABLED, "Gõ Tiếng Việt (V)");
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
             add_item(
+                menu,
                 check(cfg.core.input_method == InputMethod::Telex),
                 IDM_MODE_TELEX,
                 "Kiểu gõ Telex",
             );
             add_item(
+                menu,
                 check(cfg.core.input_method == InputMethod::Vni),
                 IDM_MODE_VNI,
                 "Kiểu gõ VNI",
             );
+            add_item(
+                menu,
+                check(cfg.core.input_method == InputMethod::TelexVni),
+                IDM_MODE_TELEX_VNI,
+                "Kiểu gõ Telex + VNI",
+            );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
             add_item(
+                menu,
                 check(cfg.core.tone_style == ToneStyle::New),
                 IDM_TONE_NEW,
                 "Đặt dấu kiểu mới (hoà, tuý)",
             );
             add_item(
+                menu,
                 check(cfg.core.tone_style == ToneStyle::Old),
                 IDM_TONE_OLD,
                 "Đặt dấu kiểu cũ (hòa, túy)",
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
-            add_item(
-                check(cfg.core.spell_check),
-                IDM_TOGGLE_SPELLCHECK,
-                "Kiểm tra chính tả",
-            );
-            add_item(
-                check(cfg.core.auto_restore_english),
-                IDM_TOGGLE_ENGLISH_RESTORE,
-                "Tự khôi phục từ tiếng Anh",
-            );
-            add_item(
-                check(cfg.fix_browser_autosuggest),
-                IDM_TOGGLE_AUTOSUGGEST_FIX,
-                "Sửa lỗi thanh địa chỉ trình duyệt / Excel",
-            );
+
+            // Clipboard converter submenu
+            let clip_menu = CreatePopupMenu();
+            if clip_menu != 0 {
+                add_item(clip_menu, MF_STRING, IDM_CLIP_UPPER, "CHỮ HOA");
+                add_item(clip_menu, MF_STRING, IDM_CLIP_LOWER, "chữ thường");
+                add_item(clip_menu, MF_STRING, IDM_CLIP_SENTENCE, "Viết hoa đầu câu");
+                add_item(clip_menu, MF_STRING, IDM_CLIP_STRIP, "Bỏ dấu tiếng Việt");
+                let _ = AppendMenuW(clip_menu, MF_SEPARATOR, 0, core::ptr::null());
+                add_item(
+                    clip_menu,
+                    MF_STRING,
+                    IDM_CLIP_RECOVER,
+                    "Cứu chữ quên bật dấu (Ctrl+Shift+F9)",
+                );
+                let sub_label = to_wide_null("Công cụ chuyển mã Clipboard");
+                let _ = AppendMenuW(menu, MF_POPUP, clip_menu as usize, sub_label.as_ptr());
+            }
+
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
             let macro_label = format!("Bật gõ tắt / Macro ({macro_count} mục)");
-            add_item(check(cfg.macro_enabled), IDM_TOGGLE_MACRO, &macro_label);
+            add_item(menu, check(cfg.macro_enabled), IDM_TOGGLE_MACRO, &macro_label);
             add_item(
+                menu,
                 check(cfg.macro_in_english),
                 IDM_TOGGLE_MACRO_ENGLISH,
                 "Gõ tắt cả khi ở chế độ Tiếng Anh (E)",
             );
-            add_item(MF_STRING, IDM_RELOAD_MACROS, "Tải lại macros.txt");
+            add_item(menu, MF_STRING, IDM_RELOAD_MACROS, "Tải lại macros.txt");
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
             add_item(
+                menu,
                 check(autostart_on),
                 IDM_TOGGLE_AUTOSTART,
                 "Khởi động cùng Windows",
             );
             if last_app.is_empty() {
                 add_item(
+                    menu,
                     MF_STRING | MF_GRAYED,
                     IDM_TOGGLE_EXCLUDE_LAST_APP,
                     "Loại trừ ứng dụng gần nhất",
@@ -419,10 +467,10 @@ pub mod os {
             } else {
                 let excluded = cfg.is_app_excluded(&last_app);
                 let label = format!("Loại trừ {last_app}");
-                add_item(check(excluded), IDM_TOGGLE_EXCLUDE_LAST_APP, &label);
+                add_item(menu, check(excluded), IDM_TOGGLE_EXCLUDE_LAST_APP, &label);
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
-            add_item(MF_STRING, IDM_EXIT, "Thoát VietKey-RS");
+            add_item(menu, MF_STRING, IDM_EXIT, "Thoát VietKey-RS");
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -440,31 +488,89 @@ pub mod os {
         }
     }
 
+    fn handle_clipboard_cmd(hwnd: HWND, action: crate::clipboard::ClipboardAction, label: &str) {
+        let (method, tone_style) = match global_state() {
+            Some(m) => match m.lock() {
+                Ok(s) => (s.config.core.input_method, s.config.core.tone_style),
+                Err(_) => return,
+            },
+            None => return,
+        };
+        if crate::clipboard::os::convert_clipboard(action, method, tone_style) {
+            show_balloon(hwnd, "VietKey-RS", &format!("Đã chuyển Clipboard: {label}"), false);
+        } else {
+            show_balloon(hwnd, "VietKey-RS", "Clipboard trống hoặc không chứa văn bản.", true);
+        }
+    }
+
     fn handle_menu_command(hwnd: HWND, cmd: usize) {
-        if cmd == IDM_EXIT {
-            // SAFETY: Triggers graceful shutdown of the message loop.
-            unsafe {
-                PostQuitMessage(0);
+        match cmd {
+            IDM_EXIT => {
+                // SAFETY: Triggers graceful shutdown of the message loop.
+                unsafe {
+                    PostQuitMessage(0);
+                }
+                return;
             }
-            return;
-        }
-        if cmd == IDM_OPEN_SETTINGS {
-            crate::settings_ui::os::open_settings_window();
-            return;
-        }
-        if cmd == IDM_TOGGLE_AUTOSTART {
-            let currently_on = crate::autostart::is_autostart_enabled();
-            let _ = crate::autostart::set_autostart(!currently_on);
-            return;
+            IDM_OPEN_SETTINGS => {
+                crate::settings_ui::os::open_settings_window();
+                return;
+            }
+            IDM_TOGGLE_AUTOSTART => {
+                let currently_on = crate::autostart::is_autostart_enabled();
+                let _ = crate::autostart::set_autostart(!currently_on);
+                return;
+            }
+            IDM_CLIP_UPPER => {
+                handle_clipboard_cmd(hwnd, crate::clipboard::ClipboardAction::Uppercase, "CHỮ HOA");
+                return;
+            }
+            IDM_CLIP_LOWER => {
+                handle_clipboard_cmd(hwnd, crate::clipboard::ClipboardAction::Lowercase, "chữ thường");
+                return;
+            }
+            IDM_CLIP_SENTENCE => {
+                handle_clipboard_cmd(
+                    hwnd,
+                    crate::clipboard::ClipboardAction::SentenceCase,
+                    "Viết hoa đầu câu",
+                );
+                return;
+            }
+            IDM_CLIP_STRIP => {
+                handle_clipboard_cmd(
+                    hwnd,
+                    crate::clipboard::ClipboardAction::RemoveDiacritics,
+                    "Bỏ dấu tiếng Việt",
+                );
+                return;
+            }
+            IDM_CLIP_RECOVER => {
+                handle_clipboard_cmd(
+                    hwnd,
+                    crate::clipboard::ClipboardAction::RecoverVietnamese,
+                    "Cứu chữ quên bật dấu",
+                );
+                return;
+            }
+            _ => {}
         }
 
         if let Some(mutex) = global_state()
             && let Ok(mut state) = mutex.lock()
         {
             match cmd {
-                IDM_TOGGLE_ENABLED => state.config.core.enabled = !state.config.core.enabled,
+                IDM_TOGGLE_ENABLED => {
+                    state.config.core.enabled = !state.config.core.enabled;
+                    if state.config.smart_switch && !state.last_non_excluded_app.is_empty() {
+                        let app = state.last_non_excluded_app.clone();
+                        let on = state.config.core.enabled;
+                        state.config.remember_mode(&app, on);
+                    }
+                }
                 IDM_MODE_TELEX => state.config.core.input_method = InputMethod::Telex,
                 IDM_MODE_VNI => state.config.core.input_method = InputMethod::Vni,
+                IDM_MODE_TELEX_VNI => state.config.core.input_method = InputMethod::TelexVni,
                 IDM_TONE_NEW => state.config.core.tone_style = ToneStyle::New,
                 IDM_TONE_OLD => state.config.core.tone_style = ToneStyle::Old,
                 IDM_TOGGLE_SPELLCHECK => {
